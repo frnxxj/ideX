@@ -113,6 +113,10 @@ DXGI_FORMAT TypelessOf(DXGI_FORMAT f) {
     }
 }
 
+bool IsSrgb(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
+}
+
 // Format to read a copy of a render target with: typeless and sRGB views map to plain UNORM, because
 // ideX does its math in sRGB space and expects to read back exactly the stored values.
 DXGI_FORMAT ReadableFormatOf(DXGI_FORMAT f) {
@@ -154,14 +158,15 @@ struct PoolTexture {
     DXGI_FORMAT viewFormat = DXGI_FORMAT_UNKNOWN;  // SRV / RTV format
 };
 
+// `exact`: the texture must have exactly w x h (ResolveSubresource needs matching sizes).
 bool EnsurePoolTexture(ID3D11Device* device, PoolTexture& t, int w, int h, DXGI_FORMAT format,
-                       DXGI_FORMAT viewFormat, bool renderTarget) {
+                       DXGI_FORMAT viewFormat, bool renderTarget, bool exact = false) {
     w = std::max(w, 1);
     h = std::max(h, 1);
     bool sameFormat = t.tex && t.format == format && t.viewFormat == viewFormat && (t.rtv != nullptr) == renderTarget;
-    if (sameFormat && t.w >= w && t.h >= h) return true;
-    int nw = RoundUp(sameFormat ? std::max(w, t.w) : w, kPoolGranularity);
-    int nh = RoundUp(sameFormat ? std::max(h, t.h) : h, kPoolGranularity);
+    if (sameFormat && (exact ? (t.w == w && t.h == h) : (t.w >= w && t.h >= h))) return true;
+    int nw = exact ? w : RoundUp(sameFormat ? std::max(w, t.w) : w, kPoolGranularity);
+    int nh = exact ? h : RoundUp(sameFormat ? std::max(h, t.h) : h, kPoolGranularity);
     t = PoolTexture{};
 
     D3D11_TEXTURE2D_DESC td{};
@@ -643,7 +648,7 @@ bool Backend::Impl::CopyRegion(const Target& src, const RectI& r, PoolTexture& d
     UINT sub = src.subresource;
     if (src.samples > 1) {
         // MSAA host target: resolve the whole surface first (copies cannot read multisampled data).
-        if (!EnsurePoolTexture(device.Get(), resolveTex, src.w, src.h, typeless, readable, false)) return false;
+        if (!EnsurePoolTexture(device.Get(), resolveTex, src.w, src.h, typeless, readable, false, true)) return false;
         DXGI_FORMAT resolveFormat = src.viewFormat != DXGI_FORMAT_UNKNOWN ? src.viewFormat : readable;
         ctx->ResolveSubresource(resolveTex.tex.Get(), 0, src.tex.Get(), src.subresource, resolveFormat);
         from = resolveTex.tex.Get();
@@ -929,6 +934,18 @@ void Backend::Execute(const RenderFrame& frame) {
 
     Target main;
     if (!DescribeTarget(m.targetRtv, main)) return;
+    // An sRGB view would encode our sRGB-space output a second time. When the resource is typeless, draw
+    // through a UNORM alias instead (made per frame: no reference to the host's buffer outlives Execute).
+    ComPtr<ID3D11RenderTargetView> unormAlias;
+    if (IsSrgb(main.viewFormat) && TypelessOf(main.format) == main.format) {
+        D3D11_RENDER_TARGET_VIEW_DESC rd;
+        m.targetRtv->GetDesc(&rd);
+        rd.Format = ReadableFormatOf(rd.Format);
+        if (SUCCEEDED(m.device->CreateRenderTargetView(main.tex.Get(), &rd, &unormAlias))) {
+            main.rtv = unormAlias.Get();
+            main.viewFormat = rd.Format;
+        }
+    }
     // The frame's size drives the DIP -> clip transform; it normally equals the target size.
     const int fw = frame.targetWidth > 0 ? frame.targetWidth : (m.targetW > 0 ? m.targetW : main.w);
     const int fh = frame.targetHeight > 0 ? frame.targetHeight : (m.targetH > 0 ? m.targetH : main.h);
