@@ -75,7 +75,10 @@ endif()
 # ---------------------------------------------------------------------------
 # Application helper (standalone window + device), needs a platform and a backend
 # ---------------------------------------------------------------------------
-if(IDEX_PLATFORM_WIN32 AND IDEX_BACKEND_DX11 AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/Application_Win32_DX11.cpp)
+# Also requires the UI Context (track C), so it compiles only once both tracks are merged.
+if(IDEX_PLATFORM_WIN32 AND IDEX_BACKEND_DX11
+   AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/Application_Win32_DX11.cpp
+   AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/include/ideX/ui/Context.h)
     target_sources(ideX PRIVATE src/app/Application_Win32_DX11.cpp)
 endif()
 

@@ -173,12 +173,12 @@ public:
 
 | # | Задача | Готово, когда |
 |---|---|---|
-| A0 | Опубликовать `DrawList.h` по контракту 3.2 (только заголовок) | Заголовок компилируется, поток C может на него ссылаться |
+| A0 | ✅ Сделано в `main`: `DrawList.h` по контракту 3.2. Приватные поля поток A может менять свободно | Заголовок компилируется, поток C может на него ссылаться |
 | A1 | `Font.cpp` + `FontSystem`: загрузка через FreeType, кеши codepoint→glyph и advance (em), kerning, метрики, shelf-упаковщик атласа 2048², субпиксель ¼ px, fallback-цепочка, `BreakLines` / `Measure` / `CaretOffset` / `HitTest`, `Font::SetDefault` | Измерение строки совпадает с суммой advance, кириллица работает, атлас сбрасывается при переполнении |
 | A2 | Тесселятор (`src/render/Tessellator.*`): обводка polyline со стыками miter/round/bevel и капами butt/round/square, AA-край в 1 device px, тонкие линии (< 1 px) через альфу, dash, trim; заливка convex (fan) и concave/holes (earcut + классификация контуров + AA-край) | Нет щелей и двойного наложения на полупрозрачной обводке |
 | A3 | `DrawList.cpp`: стеки clip/transform/opacity/layer, сборка `GpuPrim`, разрешение Paint (relative-координаты → матрица градиента), SDF-квады с запасом на AA и тень, текст с пиксельным снапом, батчинг `DrawCmd` по текстуре, `IsVisible` для каллинга | Все методы 3.2 реализованы |
 | A4 | `Renderer` (`include/ideX/render/Renderer.h`): склейка нескольких DrawList (сдвиг индексов вершин и примитивов), LUT градиентов 256×256 с кешем по хешу и LRU, интерполяция стопов в нужном `ColorSpace` (premultiplied), создание и дозагрузка атласа через `IRenderBackend`, формирование `RenderFrame` | `Renderer::Render(lists, targetW, targetH, scale, clear)` вызывает `backend.Execute` |
-| A5 | Юнит-тесты без GPU (`tests/render_tests.cpp`): Color-конверсии туда-обратно, Path::Flatten, тесселяция (число треугольников, отсутствие NaN), BreakLines | Тесты проходят через `ctest` |
+| A5 | Юнит-тесты без GPU (`tests/render/`, свой `CMakeLists.txt`): Color-конверсии туда-обратно, Path::Flatten, тесселяция (число треугольников, отсутствие NaN), BreakLines | Тесты проходят через `ctest` |
 
 ## 5. Поток B: DX11-бэкенд, Win32-платформа, приложение
 
@@ -227,7 +227,7 @@ public:
 ```
 
 - **Ветки:** `track/a-render`, `track/b-dx11`, `track/c-ui`. Файлы потоков не пересекаются, поэтому слияние идёт без конфликтов.
-- **Общие файлы:** `CMakeLists.txt` и `cmake/*`. Правит их только тот, кто сводит ветки. Новые `.cpp` подхватываются glob'ом автоматически, примеры добавляются строкой `add_subdirectory`.
+- **Общие файлы:** `CMakeLists.txt`, `cmake/*`, `tests/CMakeLists.txt`, `src/core/HeaderCheck.cpp`. Правит их только тот, кто сводит ветки. Новые `.cpp` подхватываются glob'ом автоматически, примеры (`examples/demo`, `examples/backend_test`) и папки тестов (`tests/<имя>/CMakeLists.txt`) тоже подключаются сами. `Application_Win32_DX11.cpp` собирается только при наличии `include/ideX/ui/Context.h`, то есть после слияния B и C.
 - **Изменение контракта** (`RenderBackend.h`, `DrawList.h`, интерфейс `Context`): отдельный маленький коммит в общую ветку плюс уведомление двух других потоков.
 - **Проверка перед слиянием:** `cmake --build build --config Release` без предупреждений `/W4` в своих файлах, тесты потока проходят.
 

@@ -3,6 +3,7 @@
 #include "ideX/core/Color.h"
 #include "ideX/core/Input.h"
 #include "ideX/core/Math.h"
+#include "ideX/render/DrawList.h"
 #include "ideX/render/Font.h"
 #include "ideX/render/Paint.h"
 #include "ideX/render/Path.h"
