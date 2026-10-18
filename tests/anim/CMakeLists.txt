@@ -1,0 +1,6 @@
+add_executable(ideX_anim_tests AnimTests.cpp)
+target_link_libraries(ideX_anim_tests PRIVATE ideX)
+if(MSVC)
+    target_compile_options(ideX_anim_tests PRIVATE /W4 /permissive- /utf-8)
+endif()
+add_test(NAME ideX_anim_tests COMMAND ideX_anim_tests)
