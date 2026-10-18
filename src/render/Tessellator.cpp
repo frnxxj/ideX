@@ -243,7 +243,7 @@ void Tessellator::BuildPieces(std::span<const TessContour> contours, const Strok
         int guard = 0;
         while (s <= len && guard++ < 100000) {
             float e = s + remaining;
-            if ((i & 1u) == 0) {
+            if ((i & 1u) == 0 && (s < len || remaining == 0.0f)) {  // no empty dash exactly at the end
                 u32 begin = u32(piecePts_.size());
                 ExtractRange(p, pc.count, pc.closed, s, std::min(e, len), piecePts_, eps);
                 emitPiece(piecePts_, pieces_, begin, false);

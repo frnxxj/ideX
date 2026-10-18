@@ -48,6 +48,9 @@ public:
     ITexture* FontAtlas() const;
     ITexture* GradientLut() const;
     const Stats& LastStats() const;
+    // True when the last frame dropped glyphs because the font atlas overflowed (it is cleared after
+    // the frame): render once more so the text appears.
+    bool WantsRedraw() const;
 
     // Gradient row as stored in the LUT (256 RGBA8 texels, straight alpha). Exposed for tests / tools.
     static void RasterizeGradient(const GradientData& gradient, u32 out[256]);

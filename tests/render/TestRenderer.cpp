@@ -1,0 +1,225 @@
+#include "TestFramework.h"
+
+#include "TestFonts.h"
+#include "ideX/render/Renderer.h"
+#include "render/FontSystem.h"
+
+using namespace ideX;
+
+namespace {
+
+struct MockTexture : ITexture {
+    TextureDesc desc;
+    explicit MockTexture(const TextureDesc& d) : desc(d) {}
+    int Width() const override { return desc.width; }
+    int Height() const override { return desc.height; }
+    TextureFormat Format() const override { return desc.format; }
+    void* NativeHandle() const override { return nullptr; }
+};
+
+// Records what the renderer hands to a backend.
+struct MockBackend : IRenderBackend {
+    struct Update {
+        ITexture* texture;
+        int x, y, w, h;
+        u32 firstTexel;
+    };
+    std::vector<TexturePtr> created;
+    std::vector<Update> updates;
+    std::vector<DrawVertex> vertices;
+    std::vector<u32> indices;
+    std::vector<GpuPrim> prims;
+    std::vector<DrawCmd> cmds;
+    RenderFrame last;
+    int executed = 0;
+
+    const char* Name() const override { return "mock"; }
+    TexturePtr CreateTexture(const TextureDesc& d, const void*, u32) override {
+        created.push_back(std::make_shared<MockTexture>(d));
+        return created.back();
+    }
+    void UpdateTexture(ITexture* t, int x, int y, int w, int h, const void* pixels, u32) override {
+        u32 first = 0;
+        if (t->Format() == TextureFormat::RGBA8) first = *static_cast<const u32*>(pixels);
+        updates.push_back({t, x, y, w, h, first});
+    }
+    void Execute(const RenderFrame& f) override {
+        ++executed;
+        last = f;
+        vertices.assign(f.vertices, f.vertices + f.vertexCount);
+        indices.assign(f.indices, f.indices + f.indexCount);
+        prims.assign(f.prims, f.prims + f.primCount);
+        cmds.assign(f.cmds, f.cmds + f.cmdCount);
+    }
+};
+
+u8 Channel(u32 texel, int c) { return u8(texel >> (c * 8)); }
+
+} // namespace
+
+TEST(RendererMergesLists) {
+    MockBackend backend;
+    Renderer renderer(backend);
+    DrawList a, b;
+    a.FillRect({0, 0, 10, 10}, Colors::Red);
+    b.FillRect({0, 0, 10, 10}, Paint::Vertical(Colors::Red, Colors::Blue));
+    b.FillRect({20, 0, 10, 10}, Colors::Green);
+    const DrawList* lists[] = {&a, nullptr, &b};
+    renderer.Render(lists, 800, 600, 1.25f, Colors::Black);
+
+    REQUIRE(backend.executed == 1);
+    CHECK(backend.last.targetWidth == 800 && backend.last.targetHeight == 600);
+    CHECK(backend.last.pixelScale == 1.25f);
+    CHECK(backend.last.clear && backend.last.clearColor == Colors::Black);
+    CHECK(backend.last.fontAtlas == renderer.FontAtlas() && backend.last.fontAtlas != nullptr);
+    CHECK(backend.last.gradientLut == renderer.GradientLut() && backend.last.gradientLut != nullptr);
+    CHECK(renderer.FontAtlas()->Format() == TextureFormat::R8 && renderer.FontAtlas()->Width() == 2048);
+    CHECK(renderer.GradientLut()->Format() == TextureFormat::RGBA8 && renderer.GradientLut()->Height() == 256);
+
+    REQUIRE(backend.prims.size() == 3 && backend.vertices.size() == 12 && backend.indices.size() == 18);
+    CHECK(backend.vertices[4].prim == 1 && backend.vertices[8].prim == 2);
+    CHECK(backend.indices[6] == 4);  // second list's indices are offset by its vertex base
+    for (u32 i : backend.indices) CHECK(i < backend.vertices.size());
+    REQUIRE(backend.cmds.size() == 1);  // contiguous untextured draws merge across lists
+    CHECK(backend.cmds[0].indexCount == 18);
+    CHECK(renderer.LastStats().drawCalls == 1);
+
+    const GpuPrim& g = backend.prims[1];
+    u32 row = g.info[2];
+    CHECK(row < 256);
+    CHECK_NEAR(g.paintY[3], (float(row) + 0.5f) / 256.0f, 1e-6f);
+    CHECK(renderer.LastStats().gradients == 1);
+    // The LUT row was uploaded: first texel = red.
+    bool uploaded = false;
+    for (const auto& u : backend.updates)
+        if (u.texture == renderer.GradientLut() && u.y <= int(row) && int(row) < u.y + u.h) uploaded = true;
+    CHECK(uploaded);
+
+    // Same gradient next frame: cache hit, no LUT upload.
+    size_t updatesBefore = backend.updates.size();
+    renderer.Render(lists, 800, 600, 1.25f);
+    CHECK(backend.prims[1].info[2] == row);
+    CHECK(!backend.last.clear);
+    for (size_t i = updatesBefore; i < backend.updates.size(); ++i) CHECK(backend.updates[i].texture != renderer.GradientLut());
+}
+
+TEST(RendererSingleListAndLayers) {
+    MockBackend backend;
+    Renderer renderer(backend);
+    DrawList dl;
+    dl.FillRect({0, 0, 10, 10}, Colors::Red);
+    renderer.Render(dl, 100, 100, 1.0f);
+    CHECK(backend.last.vertices == dl.Vertices().data());  // direct path, no copy
+
+    // Unbalanced layers are closed at the end of their list; stray pops are dropped.
+    DrawList open, stray;
+    open.PushLayer({0.5f});
+    open.FillRect({0, 0, 10, 10}, Colors::Red);
+    stray.PopLayer();  // ignored by the DrawList itself
+    stray.FillRect({0, 0, 10, 10}, Colors::Red);
+    const DrawList* lists[] = {&open, &stray};
+    renderer.Render(lists, 100, 100, 1.0f);
+    REQUIRE(backend.cmds.size() == 4);
+    CHECK(backend.cmds[0].type == DrawCmdType::PushLayer);
+    CHECK(backend.cmds[1].type == DrawCmdType::Draw);
+    CHECK(backend.cmds[2].type == DrawCmdType::PopLayer && backend.cmds[2].layer.opacity == 0.5f);
+    CHECK(backend.cmds[3].type == DrawCmdType::Draw && backend.cmds[3].indexOffset == 6);
+
+    // Empty input still executes (clears the target).
+    renderer.Render(std::span<const DrawList* const>(), 100, 100, 1.0f, Colors::White);
+    CHECK(backend.last.cmdCount == 0 && backend.last.clear);
+}
+
+TEST(RendererGradientLut) {
+    u32 row[256];
+    GradientData g;
+    g.stopCount = 2;
+    g.stops[0] = {0.0f, Colors::Black};
+    g.stops[1] = {1.0f, Colors::White};
+    Renderer::RasterizeGradient(g, row);
+    CHECK(Channel(row[0], 0) == 0 && Channel(row[255], 0) == 255 && Channel(row[255], 3) == 255);
+    CHECK(std::abs(int(Channel(row[128], 0)) - 128) <= 1);
+
+    // Premultiplied interpolation: fading to transparent keeps the hue instead of darkening.
+    g.stops[0] = {0.0f, Color(1, 0, 0, 1)};
+    g.stops[1] = {1.0f, Color(0, 0, 1, 0)};
+    for (ColorSpace s : {ColorSpace::sRGB, ColorSpace::LinearRGB, ColorSpace::Oklab, ColorSpace::Oklch, ColorSpace::HSV,
+                         ColorSpace::HSL}) {
+        g.interpolation = s;
+        Renderer::RasterizeGradient(g, row);
+        CHECK(Channel(row[128], 0) >= 250);
+        CHECK(Channel(row[128], 2) <= 5);
+        CHECK(std::abs(int(Channel(row[128], 3)) - 127) <= 1);
+    }
+
+    // Stops inside 0..1 clamp outside, hard edges with equal offsets.
+    g.interpolation = ColorSpace::sRGB;
+    g.stopCount = 3;
+    g.stops[0] = {0.25f, Colors::Red};
+    g.stops[1] = {0.5f, Colors::Blue};
+    g.stops[2] = {0.5f, Colors::Green};
+    Renderer::RasterizeGradient(g, row);
+    CHECK(row[0] == Colors::Red.PackRGBA());
+    CHECK(row[63] == Colors::Red.PackRGBA());
+    CHECK(row[200] == Colors::Green.PackRGBA());
+
+    // Oklab midpoint differs from plain sRGB.
+    g.stopCount = 2;
+    g.stops[0] = {0.0f, Colors::Blue};
+    g.stops[1] = {1.0f, Colors::Yellow};
+    Renderer::RasterizeGradient(g, row);
+    u32 srgbMid = row[128];
+    g.interpolation = ColorSpace::Oklab;
+    Renderer::RasterizeGradient(g, row);
+    CHECK(row[128] != srgbMid);
+}
+
+TEST(RendererLutEviction) {
+    MockBackend backend;
+    Renderer renderer(backend);
+    DrawList dl;
+    auto gradient = [](int i) {
+        return Paint::Linear({0, 0}, {1, 0}, Color(float(i % 256) / 255.0f, float(i / 256) / 255.0f, 0), Colors::White);
+    };
+    // 300 distinct gradients over several frames: rows are recycled, the most recent stay cached.
+    for (int frame = 0; frame < 6; ++frame) {
+        dl.Reset();
+        for (int i = 0; i < 50; ++i) dl.FillRect({0, 0, 10, 10}, gradient(frame * 50 + i));
+        renderer.Render(dl, 10, 10, 1.0f);
+        CHECK(renderer.LastStats().gradients == 50);
+        for (const GpuPrim& g : backend.prims) CHECK(g.info[2] < 256);
+    }
+    dl.Reset();
+    dl.FillRect({0, 0, 10, 10}, gradient(299));
+    renderer.Render(dl, 10, 10, 1.0f);
+    u32 recentRow = backend.prims[0].info[2];
+    size_t updates = backend.updates.size();
+    renderer.Render(dl, 10, 10, 1.0f);
+    CHECK(backend.prims[0].info[2] == recentRow);
+    CHECK(backend.updates.size() == updates);
+
+    // More gradients than rows in a single frame still yields valid rows.
+    dl.Reset();
+    for (int i = 0; i < 300; ++i) dl.FillRect({0, 0, 10, 10}, gradient(1000 + i));
+    renderer.Render(dl, 10, 10, 1.0f);
+    for (const GpuPrim& g : backend.prims) CHECK(g.info[2] < 256);
+}
+
+TEST(RendererUploadsAtlas) {
+    const FontPtr& font = TestFont();
+    if (!font) return;
+    MockBackend backend;
+    Renderer renderer(backend);
+    DrawList dl;
+    renderer.Render(dl, 10, 10, 1.0f);  // creates the atlas
+    dl.Text(font, 31.0f, {0, 0}, "Upload me ЮЯ", Colors::White);
+    size_t before = backend.updates.size();
+    renderer.Render(dl, 10, 10, 1.0f);
+    bool atlasUpdated = false;
+    for (size_t i = before; i < backend.updates.size(); ++i)
+        if (backend.updates[i].texture == renderer.FontAtlas() && backend.updates[i].w > 0) atlasUpdated = true;
+    CHECK(atlasUpdated);
+    CHECK(!FontSystem::Get().HasDirtyRegion());
+    CHECK(!renderer.WantsRedraw());
+    CHECK(backend.cmds.size() == 1 && backend.cmds[0].texture == nullptr);
+}

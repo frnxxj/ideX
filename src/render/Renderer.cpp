@@ -128,6 +128,7 @@ struct Renderer::Impl {
     int dirtyRowMin = kLutSize, dirtyRowMax = -1;
     u64 frame = 0;
     u32 rowsThisFrame = 0;
+    bool wantsRedraw = false;
 
     // Merged frame data.
     std::vector<DrawVertex> vertices;
@@ -288,6 +289,7 @@ IRenderBackend& Renderer::Backend() const { return impl_->backend; }
 ITexture* Renderer::FontAtlas() const { return impl_->atlas.get(); }
 ITexture* Renderer::GradientLut() const { return impl_->lut.get(); }
 const Renderer::Stats& Renderer::LastStats() const { return impl_->stats; }
+bool Renderer::WantsRedraw() const { return impl_->wantsRedraw; }
 
 void Renderer::Render(const DrawList& list, int targetWidth, int targetHeight, float pixelScale,
                       std::optional<Color> clear) {
@@ -373,6 +375,7 @@ void Renderer::Render(std::span<const DrawList* const> lists, int targetWidth, i
     im.backend.Execute(frame);
 
     // Evict the glyph atlas if it overflowed while recording this frame (re-rasterized next frame).
+    im.wantsRedraw = FontSystem::Get().Full();
     FontSystem::Get().NewFrame();
 }
 

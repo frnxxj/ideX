@@ -1,0 +1,184 @@
+#include "TestFramework.h"
+
+#include "TestFonts.h"
+#include "render/FontSystem.h"
+
+using namespace ideX;
+
+const FontPtr& TestFont() {
+    static FontPtr font = Font::LoadFromFile("C:/Windows/Fonts/segoeui.ttf");
+    return font;
+}
+
+#define REQUIRE_FONT()                                                        \
+    const FontPtr& font = TestFont();                                         \
+    if (!font) {                                                              \
+        std::printf("  (skipped: C:/Windows/Fonts/segoeui.ttf not available)\n"); \
+        return;                                                               \
+    }
+
+TEST(FontLoadAndMetrics) {
+    CHECK(Font::LoadFromFile("Z:/does/not/exist.ttf") == nullptr);
+    CHECK(Font::LoadFromMemory({1, 2, 3, 4}) == nullptr);
+    REQUIRE_FONT();
+    CHECK(font->FamilyName() == "Segoe UI");
+    FontMetrics m = font->GetMetrics(20.0f);
+    CHECK(m.ascent > 10.0f && m.ascent < 25.0f);
+    CHECK(m.descent > 2.0f && m.descent < 10.0f);
+    CHECK(m.lineHeight >= m.ascent + m.descent);
+    CHECK_NEAR(font->LineHeight(40.0f), m.lineHeight * 2.0f, 1e-3f);
+}
+
+TEST(FontMeasureMatchesAdvances) {
+    REQUIRE_FONT();
+    const char* text = "Hello, AVATAR World";
+    float size = 17.0f;
+    float sum = 0.0f;
+    const Font* prevFont = nullptr;
+    u32 prev = 0;
+    for (const char* c = text; *c; ++c) {
+        Font::GlyphRef g = font->FindGlyph(u32(u8(*c)));
+        CHECK(g.index != 0);
+        if (prevFont == g.font) sum += g.font->KerningEm(prev, g.index) * size;
+        sum += g.advance * size;
+        prevFont = g.font;
+        prev = g.index;
+    }
+    CHECK_NEAR(font->MeasureWidth(text, size), sum, 1e-3f);
+    CHECK_NEAR(font->MeasureWidth(text, size * 2.0f), sum * 2.0f, 1e-2f);
+    Vec2 sz = font->Measure(text, size);
+    CHECK_NEAR(sz.x, sum, 1e-3f);
+    CHECK_NEAR(sz.y, font->LineHeight(size), 1e-4f);
+}
+
+TEST(FontCyrillicAndFallback) {
+    REQUIRE_FONT();
+    for (u32 cp : {u32(0x416), u32(0x430), u32(0x44F), u32(0x401)})  // Ж а я Ё
+        CHECK(font->FindGlyph(cp).index != 0);
+    float w = font->MeasureWidth("Привет, мир", 16.0f);
+    CHECK(w > 50.0f && w < 150.0f);
+    // A code point Segoe UI lacks falls back to .notdef of the primary font.
+    Font::GlyphRef missing = font->FindGlyph(0x1F600);
+    CHECK(missing.font == font.get());
+    FontPtr emoji = Font::LoadFromFile("C:/Windows/Fonts/seguiemj.ttf");
+    if (emoji) {
+        FontPtr chain = Font::LoadFromFile("C:/Windows/Fonts/segoeui.ttf");
+        chain->AddFallback(emoji);
+        Font::GlyphRef g = chain->FindGlyph(0x1F600);
+        CHECK(g.font == emoji.get());
+        CHECK(g.index != 0);
+        CHECK(chain->FindGlyph('A').font == chain.get());
+    }
+}
+
+TEST(FontBreakLines) {
+    REQUIRE_FONT();
+    float size = 14.0f;
+    std::vector<TextLine> lines;
+
+    font->BreakLines("one\ntwo\r\n\nthree", size, 0.0f, lines);
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[0].begin == 0 && lines[0].end == 3);
+    CHECK(lines[1].begin == 4 && lines[1].end == 7);  // '\r' excluded
+    CHECK(lines[2].begin == lines[2].end && lines[2].width == 0.0f);
+    CHECK(lines[3].begin == 10 && lines[3].end == 15);
+
+    font->BreakLines("", size, 100.0f, lines);
+    CHECK(lines.size() == 1);
+    CHECK_NEAR(font->Measure("", size).y, font->LineHeight(size), 1e-4f);
+
+    std::string_view text = "hello world foo";
+    float hw = font->MeasureWidth("hello world", size);
+    font->BreakLines(text, size, hw + 1.0f, lines);
+    REQUIRE(lines.size() == 2);
+    CHECK(text.substr(lines[0].begin, lines[0].end - lines[0].begin) == "hello world");
+    CHECK(text.substr(lines[1].begin, lines[1].end - lines[1].begin) == "foo");
+    CHECK_NEAR(lines[0].width, hw, 1e-3f);
+    CHECK(lines[0].width <= hw + 1.0f);
+
+    // Long words are split between code points; every line fits and all bytes are covered.
+    std::string_view word = "Длинноеслово";
+    float maxW = font->MeasureWidth("Дли", size) + 0.5f;
+    font->BreakLines(word, size, maxW, lines);
+    CHECK(lines.size() >= 3);
+    size_t pos = 0;
+    for (const TextLine& l : lines) {
+        CHECK(l.begin == pos);
+        CHECK(l.end > l.begin);
+        CHECK(l.width <= maxW + 1e-3f);
+        pos = l.end;
+    }
+    CHECK(pos == word.size());
+
+    // Wrapped text measures within the limit.
+    Vec2 m = font->Measure("The quick brown fox jumps over the lazy dog", size, 80.0f);
+    CHECK(m.x <= 80.0f);
+    CHECK(m.y >= font->LineHeight(size) * 3.0f);
+}
+
+TEST(FontCaretAndHitTest) {
+    REQUIRE_FONT();
+    std::string_view text = "Tab\tЁж x";
+    float size = 18.0f;
+    CHECK(font->CaretOffset(text, size, 0) == 0.0f);
+    CHECK_NEAR(font->CaretOffset(text, size, text.size()), font->MeasureWidth(text, size), 1e-4f);
+    float prevX = -1.0f;
+    for (size_t i = 0; i <= text.size(); i = utf8::Next(text, i)) {
+        float x = font->CaretOffset(text, size, i);
+        CHECK(x > prevX);
+        prevX = x;
+        CHECK(font->HitTest(text, size, x) == i);
+        CHECK(font->HitTest(text, size, x + 0.4f) == i);
+        if (i == text.size()) break;
+    }
+    CHECK(font->HitTest(text, size, -10.0f) == 0);
+    CHECK(font->HitTest(text, size, 1e5f) == text.size());
+}
+
+TEST(FontDefault) {
+    FontPtr previous = Font::Default();
+    Font::SetDefault(TestFont());
+    CHECK(Font::Default() == TestFont());
+    Font::SetDefault(previous);
+}
+
+TEST(FontAtlasGlyphsAndReset) {
+    REQUIRE_FONT();
+    FontSystem& fs = FontSystem::Get();
+    fs.NewFrame();
+    const Font::Impl& im = *font->GetImpl();
+    u32 glyphA = font->FindGlyph('A').index;
+    const AtlasGlyph* a = fs.GetGlyph(im, glyphA, 16.0f, 0);
+    REQUIRE(a != nullptr);
+    CHECK(a->width > 0 && a->height > 0 && a->top > 0);
+    CHECK(a->u1 > a->u0 && a->v1 > a->v0);
+    CHECK(fs.HasDirtyRegion());
+    CHECK(fs.GetGlyph(im, glyphA, 16.0f, 0) == a);         // cached
+    CHECK(fs.GetGlyph(im, glyphA, 16.05f, 0) == a);        // same quantized size
+    CHECK(fs.GetGlyph(im, glyphA, 16.0f, 2) != a);         // other subpixel bin
+    CHECK(fs.GetGlyph(im, font->FindGlyph(' ').index, 16.0f, 0) == nullptr);  // empty glyph
+    // Atlas texels hold coverage inside the glyph and keep a transparent gutter around it.
+    const u8* px = fs.Pixels();
+    int x0 = int(a->u0 * FontSystem::kAtlasSize + 0.5f), y0 = int(a->v0 * FontSystem::kAtlasSize + 0.5f);
+    int sum = 0;
+    for (int y = 0; y < a->height; ++y)
+        for (int x = 0; x < a->width; ++x) sum += px[(y0 + y) * FontSystem::kAtlasSize + x0 + x];
+    CHECK(sum > 0);
+    for (int x = -1; x <= a->width; ++x) CHECK(px[(y0 - 1) * FontSystem::kAtlasSize + x0 + x] == 0);
+
+    // Fill the atlas with huge glyphs until it overflows, then NewFrame() evicts everything.
+    u32 gen = fs.Generation();
+    int guard = 0;
+    for (u32 g = 1; !fs.Full() && guard < 5000; ++g, ++guard) fs.GetGlyph(im, g % 2000 + 1, 300.0f + float(g / 2000) * 8, 0);
+    CHECK(fs.Full());
+    CHECK(fs.GetGlyph(im, glyphA, 13.0f, 1) == nullptr);  // nothing new fits this frame
+    fs.NewFrame();
+    CHECK(!fs.Full());
+    CHECK(fs.Generation() == gen + 1);
+    CHECK(fs.GlyphCount() == 0);
+    CHECK(fs.GetGlyph(im, glyphA, 16.0f, 0) != nullptr);
+    int x, y, w, h;
+    fs.TakeDirtyRegion(x, y, w, h);
+    CHECK(w == FontSystem::kAtlasSize && h == FontSystem::kAtlasSize);  // reset marks everything dirty
+    CHECK(!fs.HasDirtyRegion());
+}
