@@ -1,0 +1,164 @@
+#pragma once
+
+#include "Theme.h"
+#include "Widget.h"
+
+#include "ideX/anim/Animator.h"
+#include "ideX/core/Input.h"
+#include "ideX/render/DrawList.h"
+
+#include <memory>
+#include <vector>
+
+namespace ideX::ui {
+
+class Popup;
+class Tooltip;
+
+// ---------------------------------------------------------------------------
+// Context: owns a UI tree and connects it to a platform and a renderer.
+//
+// The platform layer forwards input (positions in DIPs); the application calls
+// Update(dt) and Render() each frame it redraws, and may sleep while
+// NeedsRedraw() is false. Typical frame:
+//
+//     if (ctx.NeedsRedraw()) {
+//         ctx.Update(dt);                      // input effects, OnUpdate, animations, layout
+//         ... draw into ctx.BackgroundDrawList() / ForegroundDrawList() ...
+//         renderer.Render({&ctx.BackgroundDrawList(), &ctx.Render(), &ctx.ForegroundDrawList()});
+//     }
+//
+// The background and foreground lists are immediate-mode layers below and above
+// the UI; they are cleared at the start of every Update().
+// ---------------------------------------------------------------------------
+class Context : NonCopyable {
+public:
+    Context();
+    ~Context();
+
+    Widget* Root();
+    // Layer above the root for popups, menus and tooltips (Absolute layout, viewport sized).
+    Widget* Overlay();
+
+    void SetPlatformServices(IPlatformServices* services);  // cursor, clipboard, time
+    IPlatformServices* PlatformServices() const { return platform_; }
+    void SetViewport(Vec2 sizeDip, float pixelScale);
+    Vec2 ViewportSize() const { return viewport_; }
+    float PixelScale() const { return pixelScale_; }
+
+    // --- Input (positions in DIPs) -------------------------------------------------------
+    void OnMouseMove(Vec2 pos);
+    void OnMouseLeave();
+    void OnMouseButton(MouseButton b, bool down, Vec2 pos, KeyMods mods, int clickCount = 1);
+    // delta in wheel "lines" (+y = away from the user / scroll up).
+    void OnMouseWheel(Vec2 delta, Vec2 pos);
+    void OnKey(Key key, bool down, bool repeat, KeyMods mods);
+    void OnTextInput(u32 codepoint);
+    void OnFocusLost();
+
+    // --- Frame ---------------------------------------------------------------------------
+    void Update(float dt);       // removals, OnUpdate, animations, layout, hover, tooltips
+    const DrawList& Render();    // records the whole UI (root + overlay)
+    bool NeedsRedraw() const;    // input, running animations, timers or Invalidate()
+    DrawList& BackgroundDrawList();
+    DrawList& ForegroundDrawList();
+
+    // Seconds until a scheduled redraw (caret blink, tooltip delay); 0 = now, infinity = none.
+    // Hosts that sleep while NeedsRedraw() is false should use it as their wait timeout.
+    double TimeUntilNextRedraw() const;
+    void ScheduleRedraw(double secondsFromNow);
+    void Invalidate() { dirty_ = true; }
+
+    // --- Theme ---------------------------------------------------------------------------
+    void SetTheme(const Theme& theme);
+    const Theme& GetTheme() const { return theme_; }
+
+    // --- Focus / mouse state -----------------------------------------------------------------
+    void SetFocus(Widget* w, bool viaKeyboard = false);
+    Widget* Focused() const { return focused_; }
+    bool IsFocusVisible() const { return focusVisible_; }
+    // Moves focus to the next / previous focusable widget (Tab / Shift+Tab).
+    void FocusNext(bool backwards = false);
+    // Routes all mouse events to `w` until released (set automatically on mouse down).
+    void CaptureMouse(Widget* w);
+    void ReleaseMouse();
+    Widget* MouseCapture() const { return capture_; }
+    Widget* HoveredWidget() const { return hoverTarget_; }
+    Vec2 MousePos() const { return mousePos_; }
+    bool IsMouseDown(MouseButton b = MouseButton::Left) const { return buttons_[size_t(b)]; }
+    KeyMods Mods() const { return mods_; }
+    // Deepest widget under `screenPos` (overlay first), or nullptr.
+    Widget* HitTest(Vec2 screenPos);
+
+    // --- Popups -------------------------------------------------------------------------------
+    // Popups are children of Overlay(); opened ones close on outside clicks / Escape.
+    void RegisterPopup(Popup* popup);
+    void UnregisterPopup(Popup* popup);
+    void CloseAllPopups();
+
+    Animator& GetAnimator() { return animator_; }
+    double Time() const;     // seconds (platform clock when available)
+    u64 FrameIndex() const { return frame_; }
+
+    // Called by ~Widget / Widget::Remove (internal).
+    void WidgetDestroyed(Widget* w);
+    void QueueRemoval(Widget* w);
+
+private:
+    void FlushRemovals();
+    void ForgetSubtree(Widget* w);
+    void UpdateRecursive(Widget* w, float dt);
+    void LayoutAll();
+    void PaintRecursive(DrawList& dl, Widget* w);
+    Widget* HitTestRecursive(Widget* w, Vec2 p);
+    void UpdateHover(bool sendMove);
+    void SetHoverChain(Widget* target);
+    void UpdateTooltip(float dt);
+    void UpdateCursor();
+    MouseEvent MakeMouseEvent(Widget* target, MouseButton b = MouseButton::Left, int clicks = 1) const;
+    bool ClosePopupsOutside(Vec2 pos);
+    void CollectFocusable(Widget* w, std::vector<Widget*>& out);
+    void SetPressed(Widget* w);
+
+    std::unique_ptr<Widget> root_;
+    std::unique_ptr<Widget> overlay_;
+    Tooltip* tooltip_ = nullptr;
+    IPlatformServices* platform_ = nullptr;
+    Theme theme_;
+    Animator animator_;
+    bool ownsGlobalAnimator_ = false;
+    DrawList uiList_;
+    DrawList backgroundList_;
+    DrawList foregroundList_;
+
+    Vec2 viewport_{800.0f, 600.0f};
+    float pixelScale_ = 1.0f;
+    Vec2 mousePos_{-1e6f, -1e6f};
+    bool mouseInside_ = false;
+    bool buttons_[size_t(MouseButton::Count)] = {};
+    KeyMods mods_;
+
+    Widget* hoverTarget_ = nullptr;          // deepest hovered widget
+    std::vector<Widget*> hoverChain_;        // hoverTarget_ and its ancestors
+    std::vector<Widget*> scratchChain_;
+    Widget* capture_ = nullptr;
+    Widget* pressed_ = nullptr;
+    Widget* focused_ = nullptr;
+    bool focusVisible_ = false;
+    std::vector<Popup*> popups_;             // open order
+    std::vector<Widget*> removals_;
+    std::vector<Widget*> focusScratch_;
+
+    // Tooltip state.
+    Widget* tooltipSource_ = nullptr;
+    float tooltipTimer_ = 0.0f;
+    bool tooltipSuppressed_ = false;
+    double tooltipWarmUntil_ = 0.0;
+
+    bool dirty_ = true;
+    double wakeAt_ = -1.0;
+    double time_ = 0.0;
+    u64 frame_ = 0;
+};
+
+} // namespace ideX::ui

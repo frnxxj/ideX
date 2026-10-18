@@ -1,0 +1,24 @@
+#pragma once
+
+#include "ideX/render/DrawList.h"
+#include "ideX/ui/Theme.h"
+
+#include <string_view>
+
+// Private helpers shared by the UI implementation files.
+namespace ideX::ui {
+
+// Starts a new layout pass: invalidates the per-pass measure caches of all widgets.
+void BeginLayoutPass();
+
+// Null-font-safe text helpers (the UI works without fonts, it just shows no text).
+Vec2 MeasureText(const FontPtr& font, float size, std::string_view text, float maxWidth = 0.0f);
+float LineHeight(const FontPtr& font, float size);
+void DrawTextIn(DrawList& dl, const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& paint,
+                TextAlign align = TextAlign::Left, TextVAlign valign = TextVAlign::Center, bool wrap = false,
+                bool ellipsis = false);
+
+// Keyboard focus ring around `r` (alpha 0..1 for fading).
+void DrawFocusRing(DrawList& dl, const Rect& r, const CornerRadii& radii, const Theme& theme, float alpha);
+
+} // namespace ideX::ui
