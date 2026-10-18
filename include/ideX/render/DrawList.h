@@ -128,6 +128,29 @@ private:
         Rect devRect;  // device pixels
         float radius = 0.0f;
     };
+    struct LayerState {
+        LayerDesc desc;  // opacity already multiplied by the enclosing opacity
+        Rect devRect;
+        float blurPx = 0.0f;
+    };
+
+    // 1 device pixel in user units (0 when the transform collapses everything).
+    float AaWidth() const;
+    bool CulledDevice(const Rect& userBounds) const;
+    GpuPrim& NewPrim(PrimType type, u32 flags, u32& index);
+    // Fills color / paint transform / paint type of `g`; relative paints resolve against `bounds`.
+    void SetPaint(GpuPrim& g, const Paint& p, const Rect& bounds);
+    u32 AddGradient(const Paint& p);
+    // Axis-aligned SDF quad around `center` with half extents `half` (user space).
+    void SdfQuad(u32 prim, Vec2 center, Vec2 half, u32 color = 0xFFFFFFFFu);
+    void PushQuad(u32 prim, const Vec2 corners[4], Vec2 localOrigin, const Vec2 uvs[4], const u32 colors[4]);
+    void EmitMesh(const Paint& p, const Rect& paintBounds);
+    // Merges indices_[indexStart..] into the current Draw command or opens a new one.
+    void CommitDraw(u32 indexStart, ITexture* texture, bool textured);
+    void TextLines(const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& p,
+                   const TextOptions& options, bool boxed);
+    void GlyphRun(const Font& font, float size, Vec2 pen, std::string_view text, u32& prim, const Paint& p,
+                  const Rect& paintBounds);
 
     float pixelScale_ = 1.0f;
     std::vector<DrawVertex> vertices_;
@@ -139,7 +162,8 @@ private:
     std::vector<ClipState> clipStack_;
     std::vector<Transform2D> transformStack_;
     std::vector<float> opacityStack_;
-    std::vector<LayerDesc> layerStack_;
+    std::vector<LayerState> layerStack_;
+    bool cmdTextured_ = false;  // the last Draw command already has a texture bound by its prims
 };
 
 } // namespace ideX
