@@ -122,7 +122,8 @@ public:
     bool enabled = true;
     bool focusable = false;
     bool clipChildren = false;
-    bool hitTestVisible = true;  // false: clicks pass through this widget (children still hit)
+    bool hitTestVisible = true;   // false: clicks pass through this widget (children still hit)
+    bool hitTestChildren = true;  // false: the whole subtree is invisible to the mouse
     Cursor cursor = Cursor::Arrow;
     std::string tooltip;
 
@@ -161,6 +162,8 @@ public:
     void Focus();
     // Requests a redraw (state changed outside of input / animations).
     void Invalidate();
+    // Requests the next frame too (see Context::RequestFrame).
+    void RequestFrame();
     const Theme& GetTheme() const;
 
     // --- Geometry ---------------------------------------------------------------------------

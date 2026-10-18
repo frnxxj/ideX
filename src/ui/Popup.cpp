@@ -54,7 +54,7 @@ void Popup::OnUpdate(float) {
     if (!open_ && !appear_.IsAnimating()) visible = false;
     float a = appear_.Value();
     opacity = Saturate(a);
-    renderScale = 0.94f + 0.06f * a;
+    renderScale = 1.0f - 0.06f * (1.0f - a);  // exactly 1 at rest
     renderOffset = {0.0f, (flipped_ ? 1.0f : -1.0f) * (1.0f - a) * 8.0f};
     transformOrigin = flipped_ ? Vec2{0.5f, 1.0f} : Vec2{0.5f, 0.0f};
 }

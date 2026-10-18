@@ -1,0 +1,53 @@
+#pragma once
+
+#include "ideX/ui/Widget.h"
+
+#include <optional>
+
+namespace ideX::ui {
+
+// ---------------------------------------------------------------------------
+// ProgressBar: determinate (value eases on a spring) or indeterminate (a
+// sweeping segment). Continuous motion only runs while the bar is visible.
+// ---------------------------------------------------------------------------
+class ProgressBar : public Widget {
+public:
+    explicit ProgressBar(float value = 0.0f);
+
+    bool indeterminate = false;
+    float thickness = 6.0f;
+    std::optional<Color> color;  // nullopt = theme accent
+
+    float Value() const { return value_; }
+    void SetValue(float v);
+
+    void OnUpdate(float dt) override;
+    Vec2 OnMeasure(Vec2 available) override;
+    void OnPaint(DrawList& dl) override;
+
+private:
+    float value_ = 0.0f;
+    Animated<float> shown_{0.0f};
+    float phase_ = 0.0f;
+};
+
+// ---------------------------------------------------------------------------
+// Spinner: rotating arc whose length breathes (Material-style). Runs only while visible.
+// ---------------------------------------------------------------------------
+class Spinner : public Widget {
+public:
+    explicit Spinner(float size = 24.0f);
+
+    float size;
+    float thickness = 3.0f;
+    std::optional<Color> color;
+
+    void OnUpdate(float dt) override;
+    Vec2 OnMeasure(Vec2 available) override;
+    void OnPaint(DrawList& dl) override;
+
+private:
+    float time_ = 0.0f;
+};
+
+} // namespace ideX::ui

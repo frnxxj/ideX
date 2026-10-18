@@ -68,6 +68,9 @@ public:
     double TimeUntilNextRedraw() const;
     void ScheduleRedraw(double secondsFromNow);
     void Invalidate() { dirty_ = true; }
+    // Asks for another frame after the current one (continuous effects such as spinners).
+    // Unlike a running animation it stops by itself once the widget stops asking (e.g. hidden).
+    void RequestFrame() { frameRequested_ = true; }
 
     // --- Theme ---------------------------------------------------------------------------
     void SetTheme(const Theme& theme);
@@ -156,6 +159,7 @@ private:
     double tooltipWarmUntil_ = 0.0;
 
     bool dirty_ = true;
+    bool frameRequested_ = false;
     double wakeAt_ = -1.0;
     double time_ = 0.0;
     u64 frame_ = 0;

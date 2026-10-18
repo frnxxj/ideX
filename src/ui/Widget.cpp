@@ -164,6 +164,10 @@ void Widget::Invalidate() {
     if (context_) context_->Invalidate();
 }
 
+void Widget::RequestFrame() {
+    if (context_) context_->RequestFrame();
+}
+
 const Theme& Widget::GetTheme() const {
     if (context_) return context_->GetTheme();
     static const Theme fallback = Theme::Dark();

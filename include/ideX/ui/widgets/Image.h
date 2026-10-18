@@ -1,0 +1,49 @@
+#pragma once
+
+#include "ideX/ui/Widget.h"
+
+#include <optional>
+
+namespace ideX::ui {
+
+// ---------------------------------------------------------------------------
+// Image: draws a texture with a fit mode, rounded corners and a tint.
+// Natural size = texture size in DIPs (divided by `scale`).
+// ---------------------------------------------------------------------------
+class Image : public Widget {
+public:
+    enum class Fit : u8 {
+        Stretch,  // fill the box, ignore aspect ratio
+        Contain,  // whole image visible, letterboxed
+        Cover,    // fill the box, crop the overflow
+        None,     // natural size, centered
+    };
+
+    explicit Image(TexturePtr texture = nullptr, Fit fit = Fit::Contain);
+
+    TexturePtr texture;
+    Fit fit;
+    Color tint = Colors::White;
+    CornerRadii radius;
+    float scale = 1.0f;  // texture pixels per DIP
+
+    Vec2 OnMeasure(Vec2 available) override;
+    void OnPaint(DrawList& dl) override;
+};
+
+// ---------------------------------------------------------------------------
+// Separator: hairline divider (horizontal in columns, vertical in rows).
+// ---------------------------------------------------------------------------
+class Separator : public Widget {
+public:
+    explicit Separator(bool vertical = false);
+
+    bool vertical;
+    float thickness = 1.0f;
+    std::optional<Color> color;
+
+    Vec2 OnMeasure(Vec2 available) override;
+    void OnPaint(DrawList& dl) override;
+};
+
+} // namespace ideX::ui

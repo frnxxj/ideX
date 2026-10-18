@@ -96,14 +96,14 @@ DrawList& Context::ForegroundDrawList() { return foregroundList_; }
 // Redraw scheduling
 // ===========================================================================
 bool Context::NeedsRedraw() const {
-    if (dirty_ || animator_.HasActive()) return true;
+    if (dirty_ || frameRequested_ || animator_.HasActive()) return true;
     if (ownsGlobalAnimator_ && Animator::Global().HasActive()) return true;
     if (wakeAt_ >= 0.0) return !platform_ || Time() >= wakeAt_;
     return false;
 }
 
 double Context::TimeUntilNextRedraw() const {
-    if (dirty_ || animator_.HasActive() || (ownsGlobalAnimator_ && Animator::Global().HasActive())) return 0.0;
+    if (dirty_ || frameRequested_ || animator_.HasActive() || (ownsGlobalAnimator_ && Animator::Global().HasActive())) return 0.0;
     if (wakeAt_ < 0.0) return std::numeric_limits<double>::infinity();
     return std::max(0.0, wakeAt_ - Time());
 }
@@ -163,6 +163,7 @@ Widget* Context::HitTestRecursive(Widget* w, Vec2 p) {
     if (w->clipChildren && !w->ChildClipRect().Contains(lp)) {
         return inside && w->hitTestVisible ? w : nullptr;
     }
+    if (!w->hitTestChildren) return inside && w->hitTestVisible ? w : nullptr;
     for (size_t i = w->children_.size(); i-- > 0;) {
         if (Widget* hit = HitTestRecursive(w->children_[i].get(), lp)) return hit;
     }
@@ -530,6 +531,7 @@ void Context::Update(float dt) {
     backgroundList_.Reset(pixelScale_);
     foregroundList_.Reset(pixelScale_);
     FlushRemovals();
+    frameRequested_ = false;  // widgets that still need frames ask again in OnUpdate
 
     UpdateRecursive(root_.get(), dt);
     UpdateRecursive(overlay_.get(), dt);
