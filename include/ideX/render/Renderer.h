@@ -1,0 +1,60 @@
+#pragma once
+
+#include "DrawList.h"
+#include "RenderBackend.h"
+
+#include <memory>
+#include <optional>
+#include <span>
+
+namespace ideX {
+
+// ===========================================================================
+// Renderer: turns recorded DrawLists into one RenderFrame and hands it to a
+// backend. Owns the GPU copies of the shared font atlas and the gradient LUT
+// (256 rows, one per distinct gradient, LRU-evicted).
+//
+//     Renderer renderer(backend);
+//     const DrawList* lists[] = {&background, &ui, &overlay};
+//     renderer.Render(lists, width, height, dpiScale, Colors::Black);
+//
+// All buffers are reused between frames. Use one Renderer per FontSystem
+// (i.e. one per process): it consumes the atlas dirty region.
+// ===========================================================================
+class Renderer {
+public:
+    struct Stats {
+        u32 vertices = 0;
+        u32 indices = 0;
+        u32 prims = 0;
+        u32 cmds = 0;
+        u32 drawCalls = 0;
+        u32 gradients = 0;  // LUT rows referenced this frame
+    };
+
+    explicit Renderer(IRenderBackend& backend);
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+
+    // Draws the lists in order (later lists on top) into the backend's current target.
+    // `targetWidth/Height` are device pixels, `pixelScale` the DIP -> device pixel scale.
+    void Render(std::span<const DrawList* const> lists, int targetWidth, int targetHeight, float pixelScale,
+                std::optional<Color> clear = {});
+    void Render(const DrawList& list, int targetWidth, int targetHeight, float pixelScale,
+                std::optional<Color> clear = {});
+
+    IRenderBackend& Backend() const;
+    ITexture* FontAtlas() const;
+    ITexture* GradientLut() const;
+    const Stats& LastStats() const;
+
+    // Gradient row as stored in the LUT (256 RGBA8 texels, straight alpha). Exposed for tests / tools.
+    static void RasterizeGradient(const GradientData& gradient, u32 out[256]);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace ideX
