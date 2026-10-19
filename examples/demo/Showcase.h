@@ -14,4 +14,7 @@ void BuildSvgPage(ideX::ui::Widget* page);
 // Card with a title, used by every page.
 ideX::ui::Widget* Card(ideX::ui::Widget* parent, std::string_view title, std::string_view subtitle = {});
 
+// Renders the last frame of `app` offscreen and saves it as a PNG (`--screenshot`).
+bool SaveScreenshot(ideX::Application& app, const char* path);
+
 } // namespace demo

@@ -426,6 +426,8 @@ public:
     bool animate = true;
 
     EffectsCanvas() { clipChildren = true; }
+    // Draws a glass card: keeps the page out of group-opacity layers while it fades.
+    bool PaintsBackdrop() const override { return true; }
 
     void OnUpdate(float dt) override {
         if (animate) {
@@ -535,6 +537,33 @@ void BuildEffectsPage(Widget* page) {
     auto* animate = controls->Add<Toggle>("Animate", true);
     auto* canvas = page->Add<EffectsCanvas>();
     canvas->layout.height = Length::Fill();
+    // Group opacity (Widget::groupOpacity): the same translucent panel composited as one layer
+    // (left) and with the opacity multiplied into every primitive (right).
+    Widget* groupRow = Row(page, 14.0f);
+    groupRow->Add<Label>("Panel opacity");
+    auto* groupAlpha = groupRow->Add<Slider>(0.0f, 1.0f, 0.5f);
+    groupAlpha->layout.width = 160;
+    std::array<Panel*, 2> groupPanels{};
+    for (int i = 0; i < 2; ++i) {
+        auto* panel = groupRow->Add<Panel>(Panel::Variant::Surface);
+        panel->layout.mode = LayoutMode::Absolute;
+        panel->layout.width = 260;
+        panel->layout.height = 100;
+        panel->opacity = 0.5f;
+        panel->groupOpacity = i == 0;
+        panel->Add<Label>(i == 0 ? "Group (layer)" : "Per primitive", Label::Role::Small)->layout.position = {12, 8};
+        for (int k = 0; k < 2; ++k) {
+            auto* card = panel->Add<Panel>(Panel::Variant::Card);
+            card->style.Radius(10).Fill(k == 0 ? Color::Hex(0x5B8CFFu) : Color::Hex(0xF2557Au));
+            card->layout.width = 110;
+            card->layout.height = 46;
+            card->layout.position = {24.0f + 76.0f * float(k), 28.0f + 10.0f * float(k)};
+        }
+        groupPanels[size_t(i)] = panel;
+    }
+    groupAlpha->onChange = [groupPanels](float v) {
+        for (Panel* p : groupPanels) p->opacity = v;
+    };
     blur->onChange = [canvas](float v) { canvas->blur = v; };
     noise->onChange = [canvas](float v) { canvas->noise = v; };
     animate->onChange = [canvas](bool on) {

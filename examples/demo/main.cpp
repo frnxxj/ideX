@@ -9,9 +9,12 @@
 using namespace ideX;
 using namespace ideX::ui;
 
-// `--tab <index>` opens the showcase on that page.
+// `--tab <index>` opens the showcase on that page. `--screenshot <file.png>` renders ~1.5 s of frames
+// (`--shot-frames <n>` to change), saves the last one as a PNG and quits. `--novsync` uncaps the frame rate.
 int main(int argc, char** argv) {
     AppDesc desc;
+    for (int i = 1; i < argc; ++i)
+        if (std::string_view(argv[i]) == "--novsync") desc.vsync = false;  // uncapped fps (frame cost checks)
     desc.title = "ideX showcase";
     desc.width = 1280;
     desc.height = 820;
@@ -61,12 +64,28 @@ int main(int argc, char** argv) {
     demo::BuildEffectsPage(tabs->AddTab("Effects"));
     demo::BuildAnimationsPage(tabs->AddTab("Animations"));
     demo::BuildSvgPage(tabs->AddTab("SVG"));
-    for (int i = 1; i + 1 < argc; ++i)
-        if (std::string_view(argv[i]) == "--tab") tabs->Select(std::atoi(argv[i + 1]), false);
+    const char* screenshot = nullptr;
+    int shotFrames = 90;
+    for (int i = 1; i + 1 < argc; ++i) {
+        std::string_view arg = argv[i];
+        if (arg == "--tab") tabs->Select(std::atoi(argv[i + 1]), false);
+        else if (arg == "--screenshot") screenshot = argv[i + 1];
+        else if (arg == "--shot-frames") shotFrames = std::max(1, std::atoi(argv[i + 1]));
+    }
 
     // Background: the window clear color follows the theme through a full-screen fill.
     Animated<Color> background(ctx.GetTheme().background);
+    int frame = 0;
     app.onUpdate = [&](float) {
+        if (screenshot) {
+            // The lists still hold the previous frame here: save it once the UI has settled.
+            if (++frame > shotFrames) {
+                int code = demo::SaveScreenshot(app, screenshot) ? 0 : 3;
+                screenshot = nullptr;
+                app.Quit(code);
+            }
+            app.RequestRedraw();
+        }
         char buf[64];
         std::snprintf(buf, sizeof(buf), "%5.0f fps  %5.2f ms", app.Fps(), app.DeltaTime() * 1000.0f);
         stats->text = buf;

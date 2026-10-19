@@ -58,6 +58,45 @@ Widget* TooltipSourceOf(Widget* w) {
     return nullptr;
 }
 
+// --- Group opacity helpers -------------------------------------------------------------
+// Room around the subtree bounds for shadows, glows and focus rings drawn outside the boxes.
+constexpr float kGroupLayerPad = 48.0f;
+
+bool IsPaintedChild(const Widget* c) { return c->visible && !c->IsRemoved() && c->opacity > 0.001f; }
+
+bool HasPaintedChildren(const Widget* w) {
+    for (auto& c : w->Children())
+        if (IsPaintedChild(c.get())) return true;
+    return false;
+}
+
+bool SubtreePaintsBackdrop(const Widget* w) {
+    if (w->PaintsBackdrop()) return true;
+    for (auto& c : w->Children())
+        if (IsPaintedChild(c.get()) && SubtreePaintsBackdrop(c.get())) return true;
+    return false;
+}
+
+// Visual bounds of a subtree in the layout space of `w` (w's own render transform not applied).
+Rect SubtreeVisualBounds(const Widget* w) {
+    Rect r = w->Bounds().Expanded(std::max(w->style.VisualExtent(), kGroupLayerPad));
+    Rect kids;
+    bool any = false;
+    for (auto& cp : w->Children()) {
+        const Widget* c = cp.get();
+        if (!IsPaintedChild(c)) continue;
+        Rect cb = SubtreeVisualBounds(c);
+        if (c->HasRenderTransform()) cb = c->RenderTransform().ApplyBounds(cb);
+        kids = any ? kids.Union(cb) : cb;
+        any = true;
+    }
+    if (any) {
+        if (w->clipChildren) kids = kids.Intersect(w->ChildClipRect());
+        r = r.Union(kids);
+    }
+    return r;
+}
+
 } // namespace
 
 // ===========================================================================
@@ -617,8 +656,19 @@ void Context::PaintRecursive(DrawList& dl, Widget* w) {
         if (transformed) dl.PopTransform();
         return;
     }
+    // Opacity: a widget with children fades as one composited group (offscreen layer), so its
+    // overlapping parts do not show through each other; leaves multiply it into their primitives.
     bool fade = w->opacity < 0.999f;
-    if (fade) dl.PushOpacity(w->opacity);
+    bool group = fade && w->groupOpacity && HasPaintedChildren(w) && !SubtreePaintsBackdrop(w);
+    if (group) {
+        LayerDesc layer;
+        layer.opacity = w->opacity;
+        layer.bounds = SubtreeVisualBounds(w);
+        dl.PushLayer(layer);
+        ++groupLayers_;
+    } else if (fade) {
+        dl.PushOpacity(w->opacity);
+    }
     if (!culled) {
         w->OnPaint(dl);
         if (w->onPaint) w->onPaint(dl, w->bounds_);
@@ -629,13 +679,15 @@ void Context::PaintRecursive(DrawList& dl, Widget* w) {
         if (w->clipChildren) dl.PopClipRect();
     }
     if (!culled) w->OnPaintOverlay(dl);
-    if (fade) dl.PopOpacity();
+    if (group) dl.PopLayer();
+    else if (fade) dl.PopOpacity();
     if (transformed) dl.PopTransform();
 }
 
 const DrawList& Context::Render() {
     Animator::Scope scope(animator_);
     uiList_.Reset(pixelScale_);
+    groupLayers_ = 0;
     PaintRecursive(uiList_, root_.get());
     PaintRecursive(uiList_, overlay_.get());
     dirty_ = false;

@@ -42,6 +42,7 @@ public:
     bool OnMouseMove(const MouseEvent& e) override;
     bool OnMouseUp(const MouseEvent& e) override;
     float ChildClipRadius() const override;
+    bool PaintsBackdrop() const override { return style.IsEmpty() ? glass : style.backdropBlur > 0.0f; }
 
     static constexpr float kTitleHeight = 38.0f;
 

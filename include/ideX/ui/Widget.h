@@ -170,6 +170,11 @@ public:
 
     // Visual-only properties (do not affect layout).
     float opacity = 1.0f;
+    // With opacity < 1 a widget that has children is composited as one group (an offscreen
+    // layer), so overlapping children do not show through each other. false = multiply the
+    // opacity into every primitive instead (cheaper, but overlaps become visible). Leaf widgets
+    // and subtrees that use backdrop blur (glass) always use the per-primitive path.
+    bool groupOpacity = true;
     float renderScale = 1.0f;
     Vec2 renderOffset;
     Vec2 transformOrigin{0.5f, 0.5f};  // pivot of renderScale, relative to the bounds
@@ -244,6 +249,9 @@ public:
     // Clip applied to the children when clipChildren is set (default: bounds, style corner radius).
     virtual Rect ChildClipRect() const { return bounds_; }
     virtual float ChildClipRadius() const { return style.radius.IsUniform() ? style.radius.topLeft : 0.0f; }
+    // True when OnPaint samples what is behind the widget (backdrop blur / glass). Such
+    // subtrees are not put into group-opacity layers (a layer has no backdrop to sample).
+    virtual bool PaintsBackdrop() const { return style.backdropBlur > 0.0f; }
 
     virtual bool OnMouseDown(const MouseEvent& e);
     virtual bool OnMouseUp(const MouseEvent& /*e*/) { return false; }

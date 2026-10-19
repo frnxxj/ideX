@@ -26,6 +26,7 @@ public:
 
     void OnPaint(DrawList& dl) override;
     float ChildClipRadius() const override;
+    bool PaintsBackdrop() const override { return style.IsEmpty() ? variant == Variant::Glass : style.backdropBlur > 0.0f; }
 };
 
 } // namespace ideX::ui
