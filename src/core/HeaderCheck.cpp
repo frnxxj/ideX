@@ -10,6 +10,7 @@
 #include "ideX/render/Path.h"
 #include "ideX/render/RenderBackend.h"
 #include "ideX/render/Renderer.h"
+#include "ideX/render/Svg.h"
 
 #include "ideX/anim/Anim.h"
 #include "ideX/anim/AnimTraits.h"
@@ -38,6 +39,7 @@
 #include "ideX/ui/widgets/ProgressBar.h"
 #include "ideX/ui/widgets/ScrollView.h"
 #include "ideX/ui/widgets/Slider.h"
+#include "ideX/ui/widgets/SvgIcon.h"
 #include "ideX/ui/widgets/Tabs.h"
 #include "ideX/ui/widgets/TextBox.h"
 #include "ideX/ui/widgets/Toggle.h"

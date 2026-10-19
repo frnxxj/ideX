@@ -42,6 +42,19 @@ int MaxCoverage(const Tessellator& t, Rect area, float step) {
     return maxCount;
 }
 
+// Same, skipping discs around points where two filled regions touch: their AA fringes overlap there
+// (as two separately drawn shapes would).
+int MaxCoverageAway(const Tessellator& t, Rect area, float step, std::initializer_list<Vec2> avoid, float radius) {
+    int maxCount = 0;
+    for (float y = area.y + 0.0123f; y < area.Bottom(); y += step)
+        for (float x = area.x + 0.0371f; x < area.Right(); x += step) {
+            bool skip = false;
+            for (Vec2 a : avoid) skip = skip || Vec2::Distance(a, {x, y}) < radius;
+            if (!skip) maxCount = std::max(maxCount, Coverage(t, {x, y}));
+        }
+    return maxCount;
+}
+
 float DistToSegment(Vec2 p, Vec2 a, Vec2 b) {
     Vec2 ab = b - a;
     float t = Saturate(Vec2::Dot(p - a, ab) / ab.LengthSq());
@@ -63,11 +76,12 @@ void StrokeOne(Tessellator& t, std::span<const Vec2> pts, bool closed, const Str
     t.Stroke({&c, 1}, s, aa, 0.25f);
 }
 
-void FillContours(Tessellator& t, std::initializer_list<std::span<const Vec2>> rings, float aa = 1.0f) {
+void FillContours(Tessellator& t, std::initializer_list<std::span<const Vec2>> rings, float aa = 1.0f,
+                  FillRule rule = FillRule::EvenOdd) {
     t.Clear();
     std::vector<TessContour> cs;
     for (auto r : rings) cs.push_back({r, true});
-    t.Fill(cs, aa);
+    t.Fill(cs, aa, rule);
 }
 
 } // namespace
@@ -242,8 +256,78 @@ TEST(FillDegenerate) {
     const Vec2 two[] = {{0, 0}, {10, 0}};
     FillContours(t, {two});
     CHECK(t.indices.empty());
-    // Self-intersecting bow tie goes through earcut without NaN.
-    const Vec2 bow[] = {{0, 0}, {10, 10}, {10, 0}, {0, 10}};
-    FillContours(t, {bow});
+}
+
+TEST(FillBowTieResolvesCrossing) {
+    Tessellator t;
+    const Vec2 bow[] = {{0, 0}, {20, 20}, {20, 0}, {0, 20}};  // two triangles meeting at (10, 10)
+    for (FillRule rule : {FillRule::EvenOdd, FillRule::NonZero}) {
+        FillContours(t, {bow}, 1.0f, rule);
+        CHECK(AllFinite(t) && IndicesValid(t));
+        CHECK(Coverage(t, {3.03f, 10.01f}) == 1);   // left lobe
+        CHECK(Coverage(t, {17.03f, 10.01f}) == 1);  // right lobe
+        CHECK(Coverage(t, {10.03f, 3.01f}) == 0);   // top notch
+        CHECK(Coverage(t, {10.03f, 17.01f}) == 0);  // bottom notch
+        CHECK(MaxCoverageAway(t, {-1, -1, 22, 22}, 0.37f, {{10, 10}}, 2.5f) == 1);
+    }
+}
+
+TEST(FillRuleSelfOverlappingStar) {
+    // Pentagram {5/2} as one self-crossing contour: the center pentagon has winding 2.
+    Tessellator t;
+    std::vector<Vec2> star;
+    for (int i = 0; i < 5; ++i) star.push_back(Vec2::FromAngle(-kPi * 0.5f + float(i) * kTau * 2.0f / 5.0f, 50.0f));
+    const Vec2 center{0.13f, 0.27f};
+    const Rect area{-52, -52, 104, 104};
+    auto spike = [](int i) { return Vec2::FromAngle(-kPi * 0.5f + float(i) * kTau / 5.0f, 32.0f) + Vec2(0.011f, 0.017f); };
+
+    FillContours(t, {star}, 1.0f, FillRule::EvenOdd);
     CHECK(AllFinite(t) && IndicesValid(t));
+    CHECK(Coverage(t, center) == 0);
+    for (int i = 0; i < 5; ++i) CHECK(Coverage(t, spike(i)) == 1);
+    // The spikes touch at the corners of the center pentagon.
+    auto corner = [](int i) { return Vec2::FromAngle(-kPi * 0.5f + kTau / 10.0f + float(i) * kTau / 5.0f, 19.1f); };
+    CHECK(MaxCoverageAway(t, area, 0.93f, {corner(0), corner(1), corner(2), corner(3), corner(4)}, 5.0f) == 1);
+
+    FillContours(t, {star}, 1.0f, FillRule::NonZero);
+    CHECK(AllFinite(t) && IndicesValid(t));
+    CHECK(Coverage(t, center) == 1);
+    for (int i = 0; i < 5; ++i) CHECK(Coverage(t, spike(i)) == 1);
+    CHECK(MaxCoverage(t, area, 0.93f) == 1);
+    CHECK(Coverage(t, Vec2::FromAngle(-kPi * 0.5f + kTau / 10.0f, 35.0f)) == 0);  // between two spikes
+}
+
+TEST(FillRuleOverlappingAndNestedContours) {
+    Tessellator t;
+    // Two overlapping squares drawn in the same direction: union with non-zero, overlap cut out with even-odd.
+    const Vec2 a[] = {{0, 0}, {20, 0}, {20, 20}, {0, 20}};
+    const Vec2 b[] = {{10, 10}, {30, 10}, {30, 30}, {10, 30}};
+    FillContours(t, {a, b}, 1.0f, FillRule::NonZero);
+    CHECK(AllFinite(t) && IndicesValid(t));
+    CHECK(Coverage(t, {15.03f, 15.01f}) == 1);
+    CHECK(Coverage(t, {5.03f, 5.01f}) == 1);
+    CHECK(Coverage(t, {25.03f, 25.01f}) == 1);
+    CHECK(Coverage(t, {25.03f, 5.01f}) == 0);
+    CHECK(MaxCoverage(t, {-1, -1, 32, 32}, 0.41f) == 1);
+    FillContours(t, {a, b}, 1.0f, FillRule::EvenOdd);
+    CHECK(Coverage(t, {15.03f, 15.01f}) == 0);
+    CHECK(Coverage(t, {5.03f, 5.01f}) == 1);
+    CHECK(Coverage(t, {25.03f, 25.01f}) == 1);
+    CHECK(MaxCoverageAway(t, {-1, -1, 32, 32}, 0.41f, {{20, 10}, {10, 20}}, 2.0f) == 1);  // L shapes touch
+
+    // Nested squares (no crossings): same direction -> solid with non-zero, opposite -> hole.
+    const Vec2 outer[] = {{0, 0}, {30, 0}, {30, 30}, {0, 30}};
+    const Vec2 innerSame[] = {{10, 10}, {20, 10}, {20, 20}, {10, 20}};
+    const Vec2 innerOpposite[] = {{10, 10}, {10, 20}, {20, 20}, {20, 10}};
+    FillContours(t, {outer, innerSame}, 1.0f, FillRule::NonZero);
+    CHECK(Coverage(t, {15.03f, 15.01f}) == 1);
+    CHECK(Coverage(t, {5.03f, 5.01f}) == 1);
+    CHECK(MaxCoverage(t, {-1, -1, 32, 32}, 0.41f) == 1);
+    FillContours(t, {outer, innerOpposite}, 1.0f, FillRule::NonZero);
+    CHECK(Coverage(t, {15.03f, 15.01f}) == 0);
+    CHECK(Coverage(t, {5.03f, 5.01f}) == 1);
+    CHECK(MaxCoverage(t, {-1, -1, 32, 32}, 0.41f) == 1);
+    FillContours(t, {outer, innerSame}, 1.0f, FillRule::EvenOdd);
+    CHECK(Coverage(t, {15.03f, 15.01f}) == 0);
+    CHECK(Coverage(t, {5.03f, 5.01f}) == 1);
 }

@@ -25,9 +25,18 @@ FetchContent_Declare(earcut
     GIT_SHALLOW    TRUE
     SOURCE_SUBDIR  _no_cmake_)  # header-only: skip its CMakeLists (tests, viz)
 
-FetchContent_MakeAvailable(freetype earcut)
+# --- nanosvg: SVG parser (shapes as cubic Beziers, paints, strokes) -----------------
+FetchContent_Declare(nanosvg
+    GIT_REPOSITORY https://github.com/memononen/nanosvg.git
+    GIT_TAG        239e102ec2c691f2902e20ace2ed36ee4a35cfe6  # 2026-07-09
+    SOURCE_SUBDIR  _no_cmake_)  # header-only: skip its CMakeLists (example, install rules)
+
+FetchContent_MakeAvailable(freetype earcut nanosvg)
 
 unset(CMAKE_POLICY_VERSION_MINIMUM)
 
 add_library(earcut INTERFACE)
 target_include_directories(earcut INTERFACE ${earcut_SOURCE_DIR}/include)
+
+add_library(nanosvg INTERFACE)
+target_include_directories(nanosvg INTERFACE ${nanosvg_SOURCE_DIR}/src)

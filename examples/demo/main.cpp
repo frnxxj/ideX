@@ -3,11 +3,14 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <string_view>
 
 using namespace ideX;
 using namespace ideX::ui;
 
-int main() {
+// `--tab <index>` opens the showcase on that page.
+int main(int argc, char** argv) {
     AppDesc desc;
     desc.title = "ideX showcase";
     desc.width = 1280;
@@ -57,6 +60,9 @@ int main() {
     demo::BuildDrawListPage(tabs->AddTab("DrawList"));
     demo::BuildEffectsPage(tabs->AddTab("Effects"));
     demo::BuildAnimationsPage(tabs->AddTab("Animations"));
+    demo::BuildSvgPage(tabs->AddTab("SVG"));
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::string_view(argv[i]) == "--tab") tabs->Select(std::atoi(argv[i + 1]), false);
 
     // Background: the window clear color follows the theme through a full-screen fill.
     Animated<Color> background(ctx.GetTheme().background);

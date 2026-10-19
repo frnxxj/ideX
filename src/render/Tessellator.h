@@ -40,9 +40,11 @@ public:
     // Strokes polylines (joins, caps, dashes and trim from `style`). Joins between
     // segments do not overlap, so translucent strokes blend once.
     void Stroke(std::span<const TessContour> contours, const StrokeStyle& style, float aa, float tolerance);
-    // Fills contours with the even-odd rule: a contour inside an odd number of others is a hole.
+    // Fills contours with `rule`. Contours that cross each other or themselves are first resolved into
+    // simple outlines of the filled region; non-crossing contours are classified as outlines / holes by
+    // nesting (even-odd: a contour inside an odd number of others is a hole) or by winding (non-zero).
     // A single convex contour takes a triangle-fan fast path, everything else goes through earcut.
-    void Fill(std::span<const TessContour> contours, float aa);
+    void Fill(std::span<const TessContour> contours, float aa, FillRule rule = FillRule::EvenOdd);
 
 private:
     struct Piece {
@@ -77,6 +79,12 @@ private:
     void Dot(Vec2 c, const StrokeStyle& s, float aa, float tolerance);
     void FillConvex(const Vec2* p, u32 n, float aa);
     void FillRingFringe(const Vec2* p, u32 n, float outSign, float aa, u32 coreBase);
+    // Fill classification. Rings end up with depth 0 (outline), 1 (hole, `parent` = its outline) or
+    // -1 (dropped); the even-odd nesting path keeps its original depth counting.
+    bool FindCrossings();
+    void ClassifyNonZero();
+    void ResolveCrossings(FillRule rule);
+    void AssignHoles();
 
     // Scratch.
     std::vector<Vec2> clean_;        // cleaned input contours
@@ -88,6 +96,25 @@ private:
     std::vector<u32> segIdx_;        // per segment: start(4) + end(4) vertex indices
     std::vector<Ring> rings_;
     std::vector<std::span<const Vec2>> polygon_;
+
+    // Crossing resolution (only for contours that intersect themselves or each other).
+    struct Crossing {
+        u32 edge;   // edge = index of its start point in clean_
+        float t;    // position along the edge
+        u32 point;  // index in crossPts_
+    };
+    struct SubEdge {
+        u32 from, to;  // vertex ids: clean_ index, or clean_.size() + crossPts_ index
+        u32 edge;      // source edge
+    };
+    std::vector<u32> edgeNext_;   // per clean_ point: start of the following edge of its ring
+    std::vector<u32> edgeOrder_;  // edges sorted by min y
+    std::vector<Crossing> crossings_;
+    std::vector<Vec2> crossPts_;
+    std::vector<SubEdge> subEdges_;
+    std::vector<u32> outStart_, outList_;
+    std::vector<u8> used_;
+    std::vector<Vec2> loopPts_;
 };
 
 } // namespace ideX
