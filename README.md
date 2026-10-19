@@ -1,31 +1,31 @@
 # ideX
 
-Фреймворк для 2D-рендера и UI на C++20. По удобству похож на Dear ImGui, но гибче: дерево виджетов
-retained, рисование на уровне Figma (градиенты, размытие фона, тени, noise, произвольные пути)
-и движок плавных анимаций.
+A C++20 framework for 2D rendering and UI. It is as convenient as Dear ImGui but more flexible: a
+retained widget tree, Figma-level drawing (gradients, background blur, shadows, noise, arbitrary
+paths) and an engine for smooth animations.
 
-Первая связка — **Direct3D 11 + Win32**. Ядро от платформы не зависит: рендер описан
-контрактом `IRenderBackend`, поэтому DX12, Vulkan, OpenGL, Linux и macOS добавляются как новые
-бэкенды, а код UI менять не нужно.
+The first target is **Direct3D 11 + Win32**. The core is platform-independent: rendering goes
+through the `IRenderBackend` contract, so DX12, Vulkan, OpenGL, Linux and macOS can be added as new
+backends without touching UI code.
 
-![backend_test: примитивы, градиенты, тени, текст, noise, backdrop blur и режимы наложения](docs/images/backend_test.png)
+![backend_test: primitives, gradients, shadows, text, noise, backdrop blur and blend modes](docs/images/backend_test.png)
 
-## Возможности
+## Features
 
-- **DrawList.** Прямоугольники с разным радиусом каждого угла, эллипсы, дуги, линии, полилинии, кривые Безье и пути (выпуклые, вогнутые, с дырками). Обводки со стыками miter/round/bevel, концами butt/round/square, пунктиром и trim. Простые фигуры сглаживаются аналитически через SDF в шейдере.
-- **Заливки как в Figma.** Сплошная и градиенты linear / radial / angular / diamond. Цвета градиента можно смешивать в sRGB, Linear, HSV, HSL, Oklab или Oklch.
-- **Эффекты.** Background blur (Dual Kawase), drop и inner тени (гауссовы), noise, слои с opacity, blur и 17 режимами наложения, клипы со скруглением.
-- **Цвета.** `Color` и отдельные структуры `RGBA8`, `HSV`, `HSL`, `Oklab`, `Oklch`, а также hex-литералы.
-- **Текст.** FreeType, общий атлас глифов, субпиксельное позиционирование, перенос строк и многоточие, запасные шрифты. Кириллица поддерживается.
-- **Анимации.** Пружины с аналитическим решением (стабильны при любом dt), easing и cubic-bezier, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
-- **UI.** Дерево виджетов, flex-layout, темы, тултипы, popup'ы, фокус и навигация по Tab. Виджеты: Panel, Label, Button, Checkbox, Toggle, Slider, ProgressBar, Spinner, TextBox, ScrollView, ComboBox, Tabs, Window, Image, Separator.
-- **Два режима DX11.** Своё окно со своим девайсом или встраивание в чужой `ID3D11Device` поверх чужого кадра (оверлей). Во втором режиме состояние D3D11 сохраняется и восстанавливается.
-- **Экономия ресурсов.** Пока ничего не меняется, кадры не рендерятся. Анимации идут на vsync через waitable swapchain.
+- **DrawList.** Rectangles with per-corner radii, ellipses, arcs, lines, polylines, Bezier curves and paths (convex, concave, with holes). Strokes with miter/round/bevel joins, butt/round/square caps, dashes and trimming. Basic shapes are anti-aliased analytically with SDFs in the shader.
+- **Figma-style fills.** Solid, plus linear / radial / angular / diamond gradients. Gradient stops can blend in sRGB, Linear, HSV, HSL, Oklab or Oklch.
+- **Effects.** Background blur (Dual Kawase), Gaussian drop and inner shadows, noise, layers with opacity, blur and 17 blend modes, rounded clips.
+- **Colors.** `Color` plus separate `RGBA8`, `HSV`, `HSL`, `Oklab` and `Oklch` structs, and hex literals.
+- **Text.** FreeType, a shared glyph atlas, subpixel positioning, word wrapping and ellipsis, fallback fonts. Cyrillic and other non-Latin scripts work.
+- **Animation.** Analytically solved springs (stable at any dt), easing and cubic-bezier curves, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
+- **UI.** Widget tree, flex layout, themes, tooltips, popups, focus and Tab navigation. Widgets: Panel, Label, Button, Checkbox, Toggle, Slider, ProgressBar, Spinner, TextBox, ScrollView, ComboBox, Tabs, Window, Image, Separator.
+- **Two DX11 modes.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` on top of their frame (overlay). In embedded mode the D3D11 state is saved and restored.
+- **Low resource use.** Nothing is rendered while nothing changes. Animations run on vsync through a waitable swap chain.
 
-## Сборка
+## Building
 
-Нужно: Windows 10/11, Visual Studio 2022 или Build Tools (MSVC 17.x), CMake ≥ 3.24, git.
-FreeType и earcut CMake скачивает сам через FetchContent.
+Requirements: Windows 10/11, Visual Studio 2022 or Build Tools (MSVC 17.x), CMake ≥ 3.24, git.
+CMake downloads FreeType and earcut automatically through FetchContent.
 
 ```bash
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -39,14 +39,14 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-Примеры после сборки:
+Examples after the build:
 
-- `build/examples/demo/Release/ideX_demo.exe` — витрина виджетов, DrawList, эффектов и анимаций.
-- `build/examples/backend_test/Release/backend_test.exe` — все примитивы и эффекты без UI. Ключ `--screenshot файл.png` сохраняет кадр в PNG.
+- `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects and animations.
+- `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG.
 
-Чтобы подключить ideX к своему проекту, добавьте его как подпапку (`add_subdirectory(ideX)`) и слинкуйте свою цель с `ideX`.
+To use ideX in your project, add it as a subdirectory (`add_subdirectory(ideX)`) and link your target against `ideX`.
 
-## Быстрый старт
+## Quick start
 
 ```cpp
 #include <ideX/ideX.h>
@@ -64,42 +64,42 @@ int main() {
     root->layout.padding = EdgeInsets(24.0f);
     root->layout.gap = 12.0f;
 
-    root->Add<Label>("Привет, ideX!", Label::Role::Title);
+    root->Add<Label>("Hello, ideX!", Label::Role::Title);
 
     auto* row = root->Add<Widget>();
     row->layout.Row().Gap(8.0f);
     auto* volume = row->Add<Slider>(0.0f, 100.0f, 40.0f);
     volume->layout.width = Length::Fill();
-    auto* save = row->Add<Button>("Сохранить", ButtonVariant::Primary);
+    auto* save = row->Add<Button>("Save", ButtonVariant::Primary);
     save->onClick = [] { /* ... */ };
 
-    root->Add<Toggle>("Тёмная тема", true);
+    root->Add<Toggle>("Dark theme", true);
 
     return app.Run();
 }
 ```
 
-## Рисование через DrawList
+## Drawing with DrawList
 
-В DrawList можно рисовать тремя способами: в колбэке `app.onDraw` (слои под UI и над ним), в `onPaint`
-любого виджета или в `OnPaint` своего виджета.
+There are three places to draw with a DrawList: the `app.onDraw` callback (layers below and above the UI),
+the `onPaint` callback of any widget, or `OnPaint` in your own widget class.
 
 ```cpp
 app.onDraw = [](DrawList& bg, DrawList& fg) {
     Rect card{40, 40, 320, 180};
 
-    // Тень, размытие фона, полупрозрачная заливка, зерно и обводка: «стекло».
+    // Shadow, background blur, translucent fill, grain and outline: "glass".
     bg.Shadow(card, 16.0f, {.offset = {0, 12}, .blur = 32, .color = Color::Black(0.35f)});
     bg.BackdropBlur(card, 24.0f, 16.0f);
     bg.FillRect(card, Paint::Vertical(Color::White(0.12f), Color::White(0.04f)), 16.0f);
     bg.Noise(card, {.opacity = 0.03f}, 16.0f);
     bg.StrokeRect(card, Color::White(0.18f), 1.0f, 16.0f);
 
-    // Градиенты: координаты в пикселях или relative (0..1 от фигуры).
+    // Gradients: coordinates in pixels, or relative (0..1 of the shape).
     bg.FillCircle({480, 130}, 60, Paint::Angular({480, 130}, 0.0f,
         {{0.0f, Colors::Violet}, {0.5f, Colors::Sky}, {1.0f, Colors::Violet}}));
 
-    // Дуга, полилиния и произвольный путь.
+    // Arc, polyline and an arbitrary path.
     fg.Arc({620, 130}, 40, -kPi / 2, kPi * 1.5f, Colors::Emerald, 6.0f);
     Vec2 pts[] = {{40, 300}, {120, 260}, {200, 320}, {280, 270}};
     fg.Polyline(pts, Colors::Amber, StrokeStyle(3.0f, LineCap::Round, LineJoin::Round));
@@ -108,27 +108,27 @@ app.onDraw = [](DrawList& bg, DrawList& fg) {
     star.AddStar({400, 300}, 5, 50, 22);
     fg.FillPath(star, Paint::Radial({400, 300}, 50, Colors::Yellow, Colors::Orange));
 
-    fg.Text(Font::Default(), 18.0f, {40, 360}, "Текст с градиентом",
+    fg.Text(Font::Default(), 18.0f, {40, 360}, "Gradient text",
             Paint::Horizontal(Colors::Sky, Colors::Fuchsia));
 };
 ```
 
-Состояние DrawList живёт на стеках: `PushClipRect`, `PushTransform`, `PushOpacity` и `PushLayer`.
-`PushLayer` рендерит содержимое в отдельный слой, к которому затем применяются opacity, blur и blend mode.
+DrawList state lives on stacks: `PushClipRect`, `PushTransform`, `PushOpacity` and `PushLayer`.
+`PushLayer` renders its contents into a separate layer, which then gets opacity, blur and a blend mode applied.
 
-## Цвета
+## Colors
 
-Любой формат неявно превращается в `Color`, а `Color` — в `Paint`. Поэтому везде, где принимается цвет, можно
-передать любой из них:
+Every format converts implicitly to `Color`, and `Color` converts to `Paint`. So wherever a color is accepted,
+you can pass any of them:
 
 ```cpp
 using namespace ideX::literals;
 
 dl.FillRect(r, Color(1.0f, 0.5f, 0.0f));           // float RGBA 0..1
-dl.FillRect(r, RGBA8{255, 128, 0});                 // 8 бит на канал
-dl.FillRect(r, HSV{30, 1.0f, 1.0f});                // тон в градусах
-dl.FillRect(r, HSL{210, 0.8f, 0.6f, 0.5f});         // с альфой
-dl.FillRect(r, Oklch{0.75f, 0.15f, 250});           // перцептивное пространство
+dl.FillRect(r, RGBA8{255, 128, 0});                 // 8 bits per channel
+dl.FillRect(r, HSV{30, 1.0f, 1.0f});                // hue in degrees
+dl.FillRect(r, HSL{210, 0.8f, 0.6f, 0.5f});         // with alpha
+dl.FillRect(r, Oklch{0.75f, 0.15f, 250});           // perceptual space
 dl.FillRect(r, Color::Hex(0xFF8000));
 dl.FillRect(r, "#ff8000cc"_hex);
 dl.FillRect(r, 0xFF8000_rgb);
@@ -137,36 +137,36 @@ Color c = Colors::Blue.Lighten(0.1f).RotateHue(20).WithAlpha(0.8f);
 Color mid = Color::Mix(Colors::Red, Colors::Blue, 0.5f, ColorSpace::Oklab);
 ```
 
-## Анимации
+## Animation
 
 ```cpp
-// Значение, которое плавно догоняет свою цель. При смене цели посреди движения скорость сохраняется.
+// A value that smoothly follows its target. Changing the target mid-flight keeps the velocity.
 Animated<float> glow{0.0f, Spring::Snappy()};
-glow = 1.0f;                                                  // пружина
+glow = 1.0f;                                                  // spring
 glow.Set(0.0f, Transition(0.3f, Easing::Bezier(0.2f, 0.8f, 0.2f, 1.0f)));
 
-// Разовый tween свойства виджета (отменится сам, если виджет удалят).
+// One-shot tween of a widget property (cancelled automatically if the widget is removed).
 button->Animate(&button->opacity, 0.0f, 0.25f, Easing::OutCubic());
 
-// Последовательности и параллельные анимации.
+// Sequences and parallel animations.
 Timeline tl;
 tl.Then(Tween<float>(0.0f, 1.0f, 0.3f).Bind(&a))
   .With(Tween<Color>(Colors::Red, Colors::Blue, 0.5f).Bind(&color))
-  .Call([] { /* готово */ });
+  .Call([] { /* done */ });
 tl.Play();
 ```
 
-Пресеты пружин: `Default`, `Gentle`, `Snappy`, `Bouncy`, `Stiff`, `Slow`. Их можно задать и через
-`Spring::FromResponse(response, dampingRatio)`, как в SwiftUI.
+Spring presets: `Default`, `Gentle`, `Snappy`, `Bouncy`, `Stiff`, `Slow`. You can also define a spring with
+`Spring::FromResponse(response, dampingRatio)`, as in SwiftUI.
 
-## Свой виджет
+## Custom widgets
 
 ```cpp
 class ProgressRing : public ui::Widget {
 public:
     ProgressRing() { layout.Size(Length::Px(64), Length::Px(64)); }
 
-    void SetValue(float v) { value_ = v; }   // анимируется пружиной
+    void SetValue(float v) { value_ = v; }   // animated with a spring
 
 private:
     Animated<float> value_{0.0f, Spring::Gentle()};
@@ -188,10 +188,10 @@ auto* ring = root->Add<ProgressRing>();
 ring->SetValue(0.7f);
 ```
 
-Если наследоваться не хочется, хватит колбэка: `widget->onPaint = [](DrawList& dl, const Rect& r) { ... };`.
-Внешний вид прямоугольника, как у фрейма в Figma, описывается через `BoxStyle` (`widget->style` или `DrawBox(dl, rect, style)`).
+If you don't want to subclass, a callback is enough: `widget->onPaint = [](DrawList& dl, const Rect& r) { ... };`.
+A rectangle's look, like a Figma frame, is described with `BoxStyle` (`widget->style` or `DrawBox(dl, rect, style)`).
 
-## Встраивание в существующее DX11-приложение (оверлей)
+## Embedding into an existing DX11 application (overlay)
 
 ```cpp
 #include <ideX/ideX.h>
@@ -199,47 +199,47 @@ ring->SetValue(0.7f);
 #include <ideX/platform/win32/Win32Platform.h>
 #include <ideX/render/Renderer.h>
 
-ideX::dx11::Backend backend(device, deviceContext);   // состояние хоста сохраняется
+ideX::dx11::Backend backend(device, deviceContext);   // host state is preserved
 ideX::Renderer renderer(backend);
 ideX::ui::Context ui;
-ideX::win32::PlatformServices platform(hwnd);  // курсор, буфер обмена, время
+ideX::win32::PlatformServices platform(hwnd);  // cursor, clipboard, time
 ui.SetPlatformServices(&platform);
 
-// В WndProc хоста:
+// In the host's WndProc:
 if (ideX::win32::HandleMessage(ui, hwnd, msg, wp, lp) && msg == WM_SETCURSOR) return TRUE;
 
-// Каждый кадр, после того как хост отрисовал сцену:
+// Every frame, after the host has drawn its scene:
 ui.SetViewport({widthDip, heightDip}, dpiScale);
 ui.Update(dt);
 backend.SetRenderTarget(backBufferRtv, widthPx, heightPx);
 const ideX::DrawList* lists[] = {&ui.BackgroundDrawList(), &ui.Render(), &ui.ForegroundDrawList()};
-renderer.Render(lists, widthPx, heightPx, dpiScale);   // без очистки: рисуем поверх
+renderer.Render(lists, widthPx, heightPx, dpiScale);   // no clear: draw on top
 ```
 
-Background blur в этом режиме размывает сцену хоста, так что «стеклянные» меню работают поверх игры.
+In this mode background blur blurs the host's scene, so "glass" menus work on top of a game.
 
-## Структура
+## Layout
 
 ```
 include/ideX/
   core/        Math (Vec2, Rect, Transform2D, ...), Color, Input
-  render/      DrawList, Paint, Path, Font, Renderer, RenderBackend (контракт для бэкендов)
+  render/      DrawList, Paint, Path, Font, Renderer, RenderBackend (the backend contract)
   anim/        Easing, Spring, Animated, Tween, Keyframes, Timeline
   ui/          Widget, Layout, Context, Theme, Style (BoxStyle), widgets/*
   backends/    dx11/  (Backend, SwapChain)
-  platform/    win32/ (окно, ввод, DPI, шрифты)
-  app/         Application: окно + девайс + рендер + UI одной строкой
-src/           реализация, HLSL-шейдеры в src/backends/dx11/shaders
+  platform/    win32/ (window, input, DPI, fonts)
+  app/         Application: window + device + renderer + UI in one object
+src/           implementation; HLSL shaders in src/backends/dx11/shaders
 examples/      demo, backend_test
 tests/         render, anim (+ ui)
 ```
 
-## Состояние и ограничения
+## Status and limitations
 
-Проект в ранней стадии, API ещё может меняться. Известные ограничения:
+The project is at an early stage, and the API may still change. Known limitations:
 
-- Kerning читается только из таблицы `kern`. У Segoe UI kerning в GPOS, поэтому без HarfBuzz он не применяется.
-- Пути и вогнутые заливки пока выделяют память каждый кадр.
-- Слои рендерятся в текстуры размером с весь таргет.
-- Если у чужого таргета тип `_SRGB` (не typeless), цвета кодируются дважды.
-- SVG пока не поддерживается, работа идёт.
+- Kerning is read only from the `kern` table. Segoe UI keeps its kerning in GPOS, so without HarfBuzz it is not applied.
+- Paths and concave fills still allocate memory every frame.
+- Layers are rendered into textures the size of the whole render target.
+- If the host's render target is typed `_SRGB` (not typeless), colors get encoded twice.
+- SVG is not supported yet; work is in progress.
