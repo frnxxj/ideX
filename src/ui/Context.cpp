@@ -129,6 +129,7 @@ void Context::WidgetDestroyed(Widget* w) {
     if (pressed_ == w) pressed_ = nullptr;
     if (focused_ == w) focused_ = nullptr;
     if (tooltipSource_ == w) tooltipSource_ = nullptr;
+    if (tooltipSuppressedFor_ == w) tooltipSuppressedFor_ = nullptr;
     if (tooltip_ == w) tooltip_ = nullptr;
     std::erase(removals_, w);
     std::erase_if(popups_, [w](Popup* p) { return static_cast<Widget*>(p) == w; });
@@ -147,6 +148,7 @@ void Context::ForgetSubtree(Widget* w) {
     if (IsInSubtree(w, pressed_)) SetPressed(nullptr);
     if (IsInSubtree(w, focused_)) SetFocus(nullptr);
     if (IsInSubtree(w, tooltipSource_)) tooltipSource_ = nullptr;
+    if (IsInSubtree(w, tooltipSuppressedFor_)) tooltipSuppressedFor_ = nullptr;
     if (IsInSubtree(w, hoverTarget_)) SetHoverChain(w->Parent());
     std::erase_if(popups_, [w](Popup* p) { return IsInSubtree(w, p); });
 }
@@ -253,6 +255,7 @@ MouseEvent Context::MakeMouseEvent(Widget* target, MouseButton b, int clicks) co
 // ===========================================================================
 void Context::OnMouseMove(Vec2 pos) {
     Animator::Scope scope(animator_);
+    if (tooltipSuppressedFor_ && !tooltipSuppressedFor_->ScreenBounds().Contains(pos)) tooltipSuppressedFor_ = nullptr;
     Vec2 delta = mouseInside_ ? pos - mousePos_ : Vec2{};
     mousePos_ = pos;
     mouseInside_ = true;
@@ -318,12 +321,12 @@ void Context::OnMouseButton(MouseButton b, bool down, Vec2 pos, KeyMods mods, in
 
     if (down) {
         if (tooltip_) tooltip_->Hide();
-        tooltipSuppressed_ = true;
         ClosePopupsOutside(pos);
         Widget* target = HitTest(pos);
         if (!capture_) SetHoverChain(target);
-        // Remember whose tooltip got suppressed, so it stays hidden until the mouse moves elsewhere.
-        tooltipSource_ = TooltipSourceOf(hoverTarget_);
+        // The clicked widget shows no tooltip until the mouse really leaves it (robust to the
+        // spurious leave / enter pairs some platforms send around mouse capture).
+        tooltipSuppressedFor_ = TooltipSourceOf(hoverTarget_);
 
         if (b == MouseButton::Left) {
             // Focus follows the click: nearest focusable ancestor, or nothing.
@@ -386,8 +389,7 @@ void Context::OnMouseWheel(Vec2 delta, Vec2 pos) {
     mouseInside_ = true;
     dirty_ = true;
     if (tooltip_) tooltip_->Hide();
-    tooltipSuppressed_ = true;
-    tooltipSource_ = TooltipSourceOf(hoverTarget_);
+    tooltipSuppressedFor_ = TooltipSourceOf(HitTest(pos));
     Widget* target = capture_ ? capture_ : HitTest(pos);
     for (Widget* w = target; w; w = w->parent_) {
         if (!w->IsEnabled()) continue;
@@ -566,13 +568,12 @@ void Context::UpdateTooltip(float dt) {
     if (src != tooltipSource_) {
         tooltipSource_ = src;
         tooltipTimer_ = 0.0f;
-        tooltipSuppressed_ = false;
         if (tooltip_->IsShown()) {
             tooltipWarmUntil_ = Time() + 0.6;
             tooltip_->Hide();
         }
     }
-    if (!src || tooltipSuppressed_) {
+    if (!src || src == tooltipSuppressedFor_) {
         tooltip_->Hide();
         return;
     }

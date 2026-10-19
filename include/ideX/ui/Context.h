@@ -155,7 +155,7 @@ private:
     // Tooltip state.
     Widget* tooltipSource_ = nullptr;
     float tooltipTimer_ = 0.0f;
-    bool tooltipSuppressed_ = false;
+    Widget* tooltipSuppressedFor_ = nullptr;  // clicked: no tooltip until the mouse leaves it
     double tooltipWarmUntil_ = 0.0;
 
     bool dirty_ = true;
