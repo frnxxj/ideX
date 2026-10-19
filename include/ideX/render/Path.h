@@ -12,6 +12,9 @@ enum class LineCap : u8 { Butt, Round, Square };
 enum class LineJoin : u8 { Miter, Round, Bevel };
 // Where a stroke sits relative to the shape outline (Figma: Inside / Center / Outside).
 enum class StrokeAlign : u8 { Center, Inside, Outside };
+// Which regions of a path with overlapping or nested contours are filled (SVG fill-rule).
+// NonZero: winding number != 0 (contours drawn in the same direction merge). EvenOdd: winding number is odd.
+enum class FillRule : u8 { NonZero, EvenOdd };
 
 struct StrokeStyle {
     float width = 1.0f;

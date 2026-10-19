@@ -526,7 +526,7 @@ void DrawList::Bezier(Vec2 p0, Vec2 p1, Vec2 p2, Vec2 p3, const Paint& p, const 
     Polyline(std::span<const Vec2>(s.points), p, style, false);
 }
 
-void DrawList::FillPath(const Path& path, const Paint& p) {
+void DrawList::FillPath(const Path& path, const Paint& p, FillRule rule) {
     float aa = AaWidth();
     if (path.Empty() || aa <= 0.0f || p.IsFullyTransparent() || Opacity() <= 0.0f) return;
     Rect bounds = path.Bounds();
@@ -537,7 +537,7 @@ void DrawList::FillPath(const Path& path, const Paint& p) {
     s.tessContours.clear();
     for (const Path::Contour& c : s.contours) s.tessContours.push_back({c.points, true});
     s.tess.Clear();
-    s.tess.Fill(s.tessContours, aa);
+    s.tess.Fill(s.tessContours, aa, rule);
     EmitMesh(p, bounds);
 }
 

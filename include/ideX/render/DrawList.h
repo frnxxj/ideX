@@ -96,7 +96,8 @@ public:
     void Polyline(std::span<const Vec2> points, const Paint& p, const StrokeStyle& style, bool closed = false);
     void FillPolygon(std::span<const Vec2> points, const Paint& p);  // convex or concave
     void Bezier(Vec2 p0, Vec2 p1, Vec2 p2, Vec2 p3, const Paint& p, const StrokeStyle& style);
-    void FillPath(const Path& path, const Paint& p);
+    // `rule` decides which regions of overlapping / nested contours are filled (SVG fill-rule).
+    void FillPath(const Path& path, const Paint& p, FillRule rule = FillRule::EvenOdd);
     void StrokePath(const Path& path, const Paint& p, const StrokeStyle& style);
 
     // --- Effects ------------------------------------------------------------

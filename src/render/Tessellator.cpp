@@ -1,5 +1,7 @@
 #include "Tessellator.h"
 
+#include <algorithm>
+
 #ifdef _MSC_VER
 #pragma warning(push, 0)
 #endif
@@ -483,7 +485,217 @@ void Tessellator::FillConvex(const Vec2* p, u32 n, float aa) {
     FillRingFringe(p, n, outSign, aa, coreBase);
 }
 
-void Tessellator::Fill(std::span<const TessContour> contours, float aa) {
+// Edges are named by the index of their start point in clean_; edgeNext_ gives the end point.
+bool Tessellator::FindCrossings() {
+    edgeNext_.resize(clean_.size());
+    edgeOrder_.clear();
+    for (const Ring& r : rings_) {
+        for (u32 i = 0; i < r.count; ++i) {
+            edgeNext_[r.begin + i] = r.begin + (i + 1) % r.count;
+            edgeOrder_.push_back(r.begin + i);
+        }
+    }
+    auto minY = [&](u32 e) { return std::min(clean_[e].y, clean_[edgeNext_[e]].y); };
+    std::sort(edgeOrder_.begin(), edgeOrder_.end(), [&](u32 a, u32 b) { return minY(a) < minY(b); });
+
+    crossings_.clear();
+    crossPts_.clear();
+    for (size_t i = 0; i < edgeOrder_.size(); ++i) {
+        u32 ei = edgeOrder_[i];
+        Vec2 a = clean_[ei], b = clean_[edgeNext_[ei]];
+        float maxY = std::max(a.y, b.y);
+        float minX = std::min(a.x, b.x), maxX = std::max(a.x, b.x);
+        for (size_t j = i + 1; j < edgeOrder_.size(); ++j) {
+            u32 ej = edgeOrder_[j];
+            if (minY(ej) > maxY) break;
+            if (edgeNext_[ei] == ej || edgeNext_[ej] == ei) continue;  // neighbours share a point
+            Vec2 c = clean_[ej], d = clean_[edgeNext_[ej]];
+            if (std::max(c.x, d.x) < minX || std::min(c.x, d.x) > maxX) continue;
+            // Proper crossings only: each edge has the other's end points strictly on opposite sides.
+            float d1 = Vec2::Cross(b - a, c - a), d2 = Vec2::Cross(b - a, d - a);
+            if (!((d1 > 0.0f && d2 < 0.0f) || (d1 < 0.0f && d2 > 0.0f))) continue;
+            float d3 = Vec2::Cross(d - c, a - c), d4 = Vec2::Cross(d - c, b - c);
+            if (!((d3 > 0.0f && d4 < 0.0f) || (d3 < 0.0f && d4 > 0.0f))) continue;
+            float ta = d3 / (d3 - d4), tc = d1 / (d1 - d2);
+            u32 point = u32(crossPts_.size());
+            crossPts_.push_back(Lerp(a, b, ta));
+            crossings_.push_back({ei, ta, point});
+            crossings_.push_back({ej, tc, point});
+        }
+    }
+    return !crossings_.empty();
+}
+
+// Winding number of non-crossing rings: the region just inside ring i has the winding of the region
+// just outside plus the ring's own direction. A ring separates filled from empty space or is dropped.
+void Tessellator::ClassifyNonZero() {
+    for (size_t i = 0; i < rings_.size(); ++i) {
+        Ring& r = rings_[i];
+        Vec2 probe = clean_[r.begin];
+        int outside = 0;
+        for (size_t j = 0; j < rings_.size(); ++j) {
+            const Ring& o = rings_[j];
+            if (i != j && PointInPolygon(probe, &clean_[o.begin], o.count)) outside += o.area > 0.0f ? 1 : -1;
+        }
+        int inside = outside + (r.area > 0.0f ? 1 : -1);
+        r.depth = (inside != 0) == (outside != 0) ? -1 : (inside != 0 ? 0 : 1);
+    }
+}
+
+// Splits all edges at their crossings, keeps the pieces that separate filled from empty space (oriented
+// with the filled side on the left, i.e. counter-clockwise outlines and clockwise holes in y-up terms)
+// and links them into simple loops that replace the input rings.
+void Tessellator::ResolveCrossings(FillRule rule) {
+    const u32 n = u32(clean_.size());
+    // Crossings closer than a hair are the same point (three or more edges through one spot).
+    float mergeEps = 1e-5f;
+    for (const Ring& r : rings_) mergeEps = std::max(mergeEps, std::sqrt(std::fabs(r.area)) * 1e-6f);
+    std::vector<u32> remap(crossPts_.size());
+    for (u32 i = 0; i < crossPts_.size(); ++i) {
+        remap[i] = i;
+        for (u32 j = 0; j < i; ++j) {
+            if (remap[j] == j && (crossPts_[i] - crossPts_[j]).LengthSq() <= mergeEps * mergeEps) {
+                remap[i] = j;
+                break;
+            }
+        }
+    }
+    std::sort(crossings_.begin(), crossings_.end(),
+              [](const Crossing& a, const Crossing& b) { return a.edge != b.edge ? a.edge < b.edge : a.t < b.t; });
+
+    auto pos = [&](u32 id) { return id < n ? clean_[id] : crossPts_[id - n]; };
+    subEdges_.clear();
+    size_t ci = 0;
+    for (u32 e = 0; e < n; ++e) {
+        u32 from = e;
+        for (; ci < crossings_.size() && crossings_[ci].edge == e; ++ci) {
+            u32 to = n + remap[crossings_[ci].point];
+            if (to != from) subEdges_.push_back({from, to, e});
+            from = to;
+        }
+        if (edgeNext_[e] != from) subEdges_.push_back({from, edgeNext_[e], e});
+    }
+
+    // Winding on both sides of each piece, from a ray through its midpoint (horizontal for steep pieces,
+    // vertical for flat ones). The piece itself is skipped: it separates the two sides.
+    auto filled = [rule](int w) { return rule == FillRule::EvenOdd ? (w & 1) != 0 : w != 0; };
+    size_t kept = 0;
+    for (const SubEdge& s : subEdges_) {
+        Vec2 a = pos(s.from), b = pos(s.to), m = (a + b) * 0.5f, dir = b - a;
+        bool horizontal = std::fabs(dir.y) >= std::fabs(dir.x);
+        int w = 0;
+        for (u32 e = 0; e < n; ++e) {
+            if (e == s.edge) continue;
+            Vec2 p = clean_[e], q = clean_[edgeNext_[e]];
+            if (horizontal) {
+                if ((p.y > m.y) != (q.y > m.y) && p.x + (m.y - p.y) / (q.y - p.y) * (q.x - p.x) > m.x)
+                    w += q.y > p.y ? 1 : -1;
+            } else {
+                if ((p.x > m.x) != (q.x > m.x) && p.y + (m.x - p.x) / (q.x - p.x) * (q.y - p.y) > m.y)
+                    w += q.x < p.x ? 1 : -1;
+            }
+        }
+        int own = horizontal ? (dir.y > 0.0f ? 1 : -1) : (dir.x < 0.0f ? 1 : -1);
+        bool before = filled(w + own), after = filled(w);  // before / after the piece along the ray
+        if (before == after) continue;
+        Vec2 ray = horizontal ? Vec2(1.0f, 0.0f) : Vec2(0.0f, 1.0f);
+        Vec2 fillSide = before ? -ray : ray;
+        SubEdge k = s;
+        if (Vec2::Cross(dir, fillSide) < 0.0f) std::swap(k.from, k.to);
+        subEdges_[kept++] = k;
+    }
+    subEdges_.resize(kept);
+
+    // Outgoing pieces per vertex.
+    const u32 vertexCount = n + u32(crossPts_.size());
+    outStart_.assign(vertexCount + 1, 0);
+    for (const SubEdge& s : subEdges_) ++outStart_[s.from + 1];
+    for (u32 v = 0; v < vertexCount; ++v) outStart_[v + 1] += outStart_[v];
+    outList_.resize(subEdges_.size());
+    {
+        std::vector<u32> fillPos(outStart_.begin(), outStart_.end() - 1);
+        for (u32 i = 0; i < subEdges_.size(); ++i) outList_[fillPos[subEdges_[i].from]++] = i;
+    }
+
+    // Trace loops: at every vertex take the sharpest left turn, which keeps to the boundary of one
+    // filled face (two regions touching at a point become two loops).
+    used_.assign(subEdges_.size(), 0);
+    loopPts_.clear();
+    std::vector<Ring> loops;
+    for (u32 first = 0; first < subEdges_.size(); ++first) {
+        if (used_[first]) continue;
+        used_[first] = 1;
+        u32 begin = u32(loopPts_.size());
+        loopPts_.push_back(pos(subEdges_[first].from));
+        u32 cur = first;
+        bool closed = false;
+        for (size_t guard = 0; guard <= subEdges_.size(); ++guard) {
+            const SubEdge& c = subEdges_[cur];
+            Vec2 din = pos(c.to) - pos(c.from);
+            u32 best = ~0u;
+            float bestTurn = -10.0f;
+            for (u32 k = outStart_[c.to]; k < outStart_[c.to + 1]; ++k) {
+                u32 o = outList_[k];
+                if (used_[o] && o != first) continue;
+                Vec2 dout = pos(subEdges_[o].to) - pos(subEdges_[o].from);
+                float turn = std::atan2(Vec2::Cross(din, dout), Vec2::Dot(din, dout));
+                if (turn > bestTurn) {
+                    bestTurn = turn;
+                    best = o;
+                }
+            }
+            if (best == ~0u) break;
+            if (best == first) {
+                closed = true;
+                break;
+            }
+            used_[best] = 1;
+            loopPts_.push_back(pos(subEdges_[best].from));
+            cur = best;
+        }
+        u32 count = u32(loopPts_.size()) - begin;
+        float area = count >= 3 ? SignedArea(&loopPts_[begin], count) : 0.0f;
+        if (!closed || std::fabs(area) < 1e-12f) {
+            loopPts_.resize(begin);
+            continue;
+        }
+        loops.push_back({begin, count, area > 0.0f ? 0 : 1, -1, area});
+    }
+    clean_.swap(loopPts_);
+    rings_.swap(loops);
+}
+
+// Parent of each hole: the smallest outline containing a point just outside the hole.
+void Tessellator::AssignHoles() {
+    for (Ring& r : rings_) {
+        if (r.depth != 1) continue;
+        const Vec2* p = &clean_[r.begin];
+        u32 longest = 0;
+        float bestLen = -1.0f;
+        for (u32 i = 0; i < r.count; ++i) {
+            float l = (p[(i + 1) % r.count] - p[i]).LengthSq();
+            if (l > bestLen) {
+                bestLen = l;
+                longest = i;
+            }
+        }
+        Vec2 a = p[longest], b = p[(longest + 1) % r.count];
+        Vec2 outward = (b - a).Normalized().Perp() * (r.area > 0.0f ? -1.0f : 1.0f);
+        Vec2 probe = (a + b) * 0.5f + outward * (std::sqrt(bestLen) * 1e-3f);
+        float bestArea = 0.0f;
+        for (size_t j = 0; j < rings_.size(); ++j) {
+            const Ring& o = rings_[j];
+            if (o.depth != 0 || !PointInPolygon(probe, &clean_[o.begin], o.count)) continue;
+            if (r.parent < 0 || std::fabs(o.area) < bestArea) {
+                r.parent = int(j);
+                bestArea = std::fabs(o.area);
+            }
+        }
+        if (r.parent < 0) r.depth = -1;
+    }
+}
+
+void Tessellator::Fill(std::span<const TessContour> contours, float aa, FillRule rule) {
     if (!(aa > 0.0f)) return;
     clean_.clear();
     rings_.clear();
@@ -495,8 +707,12 @@ void Tessellator::Fill(std::span<const TessContour> contours, float aa) {
             clean_.resize(begin);
             continue;
         }
-        float area = SignedArea(&clean_[begin], count);
-        if (std::fabs(area) < 1e-12f) {
+        // Degenerate when all points are collinear. The signed area alone is not enough: the lobes of a
+        // self-crossing contour (bow tie) can cancel out.
+        float area = SignedArea(&clean_[begin], count), spread = 0.0f;
+        for (u32 i = begin + 1; i + 1 < begin + count; ++i)
+            spread += std::fabs(Vec2::Cross(clean_[i] - clean_[begin], clean_[i + 1] - clean_[begin]));
+        if (spread * 0.5f < 1e-12f) {
             clean_.resize(begin);
             continue;
         }
@@ -509,26 +725,34 @@ void Tessellator::Fill(std::span<const TessContour> contours, float aa) {
         return;
     }
 
-    // Even-odd classification: depth = number of other contours containing this one.
-    for (size_t i = 0; i < rings_.size(); ++i) {
-        Vec2 probe = clean_[rings_[i].begin];
-        for (size_t j = 0; j < rings_.size(); ++j) {
-            if (i == j) continue;
-            if (PointInPolygon(probe, &clean_[rings_[j].begin], rings_[j].count)) ++rings_[i].depth;
+    if (FindCrossings()) {
+        ResolveCrossings(rule);
+        AssignHoles();
+    } else if (rule == FillRule::NonZero) {
+        ClassifyNonZero();
+        AssignHoles();
+    } else {
+        // Even-odd classification: depth = number of other contours containing this one.
+        for (size_t i = 0; i < rings_.size(); ++i) {
+            Vec2 probe = clean_[rings_[i].begin];
+            for (size_t j = 0; j < rings_.size(); ++j) {
+                if (i == j) continue;
+                if (PointInPolygon(probe, &clean_[rings_[j].begin], rings_[j].count)) ++rings_[i].depth;
+            }
         }
-    }
-    for (size_t i = 0; i < rings_.size(); ++i) {
-        Ring& r = rings_[i];
-        if ((r.depth & 1) == 0) continue;
-        float bestArea = 0.0f;
-        Vec2 probe = clean_[r.begin];
-        for (size_t j = 0; j < rings_.size(); ++j) {
-            const Ring& o = rings_[j];
-            if (i == j || o.depth != r.depth - 1) continue;
-            if (!PointInPolygon(probe, &clean_[o.begin], o.count)) continue;
-            if (r.parent < 0 || std::fabs(o.area) < bestArea) {
-                r.parent = int(j);
-                bestArea = std::fabs(o.area);
+        for (size_t i = 0; i < rings_.size(); ++i) {
+            Ring& r = rings_[i];
+            if ((r.depth & 1) == 0) continue;
+            float bestArea = 0.0f;
+            Vec2 probe = clean_[r.begin];
+            for (size_t j = 0; j < rings_.size(); ++j) {
+                const Ring& o = rings_[j];
+                if (i == j || o.depth != r.depth - 1) continue;
+                if (!PointInPolygon(probe, &clean_[o.begin], o.count)) continue;
+                if (r.parent < 0 || std::fabs(o.area) < bestArea) {
+                    r.parent = int(j);
+                    bestArea = std::fabs(o.area);
+                }
             }
         }
     }
@@ -536,7 +760,7 @@ void Tessellator::Fill(std::span<const TessContour> contours, float aa) {
     mapbox::detail::Earcut<u32> earcut;
     for (size_t oi = 0; oi < rings_.size(); ++oi) {
         const Ring& outer = rings_[oi];
-        if (outer.depth & 1) continue;
+        if (outer.depth < 0 || (outer.depth & 1)) continue;
         polygon_.clear();
         polygon_.emplace_back(&clean_[outer.begin], outer.count);
         for (const Ring& h : rings_)
