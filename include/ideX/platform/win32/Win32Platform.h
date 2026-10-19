@@ -35,7 +35,7 @@ Key TranslateKey(WParam vk, LParam lp);
 KeyMods CurrentMods();
 
 // ---------------------------------------------------------------------------
-// Input sink: the subset of ui::Context (PLAN.md 3.3) that Win32 input drives.
+// Input sink: the subset of ui::Context (include/ideX/ui/Context.h) that Win32 input drives.
 // HandleMessage() works with any type providing these methods (see the template below), so the
 // platform layer does not depend on the UI library.
 // ---------------------------------------------------------------------------

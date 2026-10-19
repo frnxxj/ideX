@@ -1,6 +1,6 @@
 // backend_test: exercises dx11::Backend, dx11::SwapChain and the Win32 layer without DrawList/Renderer.
 // The RenderFrame (vertices, GpuPrims, DrawCmds), the gradient LUT and an R8 "font atlas" (labels drawn
-// with GDI) are built by hand here, following contract 3.1 of PLAN.md.
+// with GDI) are built by hand here, following the contract in include/ideX/render/RenderBackend.h.
 //
 //   backend_test                      interactive window (animated blur radius, mouse-follow ring)
 //   backend_test --screenshot a.png   render a fixed frame, save it as PNG and exit

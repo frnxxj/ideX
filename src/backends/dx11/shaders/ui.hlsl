@@ -1,5 +1,5 @@
 // ideX DX11 UI shader: vertex shader + uber pixel shader for every PrimType.
-// Contract: PLAN.md section 3.1 / include/ideX/render/RenderBackend.h.
+// Contract: include/ideX/render/RenderBackend.h (DrawVertex / GpuPrim / DrawCmd semantics).
 //   - VS input positions are DIPs (after the DrawList transform), y down.
 //   - `local` is the untransformed position relative to prim.shape.xy; SDFs and paints use it.
 //   - Output is premultiplied (blend ONE, INV_SRC_ALPHA); all math in sRGB space.
