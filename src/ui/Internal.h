@@ -11,7 +11,9 @@ namespace ideX::ui {
 // Starts a new layout pass: invalidates the per-pass measure caches of all widgets.
 void BeginLayoutPass();
 
-// Null-font-safe text helpers (the UI works without fonts, it just shows no text).
+// Null-font-safe text helpers (the UI works without fonts, it just shows no text). Measuring and drawing
+// go through a per-thread cache of TextLayouts, so text that does not change is laid out once.
+const TextLayout& CachedTextLayout(const FontPtr& font, float size, std::string_view text, float maxWidth = 0.0f);
 Vec2 MeasureText(const FontPtr& font, float size, std::string_view text, float maxWidth = 0.0f);
 float LineHeight(const FontPtr& font, float size);
 void DrawTextIn(DrawList& dl, const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& paint,

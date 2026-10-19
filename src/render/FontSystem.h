@@ -129,4 +129,7 @@ void LayoutLine(const Font& font, std::string_view text, float size, Fn&& fn) {
     }
 }
 
+// Positioned glyphs of a single line of text (clusters are byte offsets in `text`). Returns its width.
+float LayoutRun(const Font& font, std::string_view text, float size, std::vector<PositionedGlyph>& out);
+
 } // namespace ideX
