@@ -44,6 +44,8 @@ premake, Makefile, anything):
 
 Include directories: `ideX/include` and `ideX/third_party/freetype/include`. Language standard: C++20.
 No defines and no linker settings are needed: the system libraries are linked with `#pragma comment(lib, ...)`.
+The DX11 shaders are compiled ahead of time (the bytecode is committed in
+`src/backends/dx11/shaders/dx11_shaders_bytecode.inl`), so no shader compiler or `d3dcompiler_47.dll` is needed.
 `examples/dropin_dx11` is built exactly this way.
 
 ### Option 2: CMake
@@ -323,7 +325,8 @@ include/ideX/
   impl/        ImGui-style backends: ideX_impl_win32.h, ideX_impl_dx11.h
   app/         Application: window + device + renderer + UI in one object
   Integration.h  CreateContext / NewFrame / Render / GetDrawData / GetIO
-src/           implementation; HLSL shaders in src/backends/dx11/shaders
+src/           implementation; HLSL shaders in src/backends/dx11/shaders (CMake recompiles them with
+               the Windows SDK's fxc.exe into the committed .inl files when a .hlsl changes)
   ideX*.cpp, ideX_freetype.c   drop-in build files (one per module, ideX_harfbuzz.cpp = HarfBuzz)
 third_party/   freetype (subset), harfbuzz (amalgamation), earcut, nanosvg, with their licenses
 examples/      demo, backend_test, dropin_dx11

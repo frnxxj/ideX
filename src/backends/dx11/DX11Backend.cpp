@@ -14,13 +14,16 @@
 namespace ideX::dx11 {
 
 namespace {
-#include "shaders/dx11_shaders.inl"  // kShader_ui, kShader_blur, kShader_composite (generated from shaders/*.hlsl by cmake/EmbedFiles.cmake, committed)
+// Generated from shaders/*.hlsl by cmake/DX11Shaders.cmake and committed (the drop-in build needs no tools):
+#include "shaders/dx11_shaders_bytecode.inl"  // kShaderCode_<file>_<entry point>: fxc output
+#include "shaders/dx11_shaders.inl"           // kShader_<file>: HLSL text (BackendOptions::debugShaders)
 
 using Microsoft::WRL::ComPtr;
 
 constexpr int kMaxBlurLevels = 8;
 constexpr int kPoolGranularity = 64;  // pooled textures grow in steps to avoid churn during resizes
 constexpr u32 kTextureStraightAlpha = 1;
+
 void Log(const char* fmt, ...) {
     char buf[1024];
     va_list args;
@@ -513,17 +516,41 @@ void ComputeBlurParams(float sigma, int maxLevels, int& levels, float& offset) {
     offset = std::clamp(std::sqrt(std::max((s * s - kA) / kB, 0.0f)), 0.0f, 6.0f);
 }
 
-ComPtr<ID3DBlob> Compile(const char* source, const char* name, const char* entry, const char* target, bool debug) {
-    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS;
-    flags |= debug ? (D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION) : D3DCOMPILE_OPTIMIZATION_LEVEL3;
-    ComPtr<ID3DBlob> code, errors;
-    HRESULT hr = D3DCompile(source, std::strlen(source), name, nullptr, nullptr, entry, target, flags, 0, &code, &errors);
+// D3DCompile from d3dcompiler_47.dll, loaded on first use: only BackendOptions::debugShaders needs it.
+pD3DCompile D3DCompileFunction() {
+    static const pD3DCompile fn = [] {
+        HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");  // stays loaded: the blobs it returns live in it
+        if (!dll) Log("[ideX dx11] debugShaders: d3dcompiler_47.dll not found, using the precompiled shaders\n");
+        return dll ? reinterpret_cast<pD3DCompile>(GetProcAddress(dll, "D3DCompile")) : nullptr;
+    }();
+    return fn;
+}
+
+// Shader bytecode: fxc's output embedded at build time, or (debugShaders) the embedded HLSL compiled
+// at runtime with debug info for PIX / RenderDoc source stepping.
+struct ShaderCode {
+    const void* data = nullptr;
+    size_t size = 0;
+    ComPtr<ID3DBlob> blob;  // keeps runtime-compiled code alive
+};
+
+ShaderCode LoadShader(const unsigned char* code, size_t size, const char* source, const char* name, const char* entry,
+                      const char* target, bool debug) {
+    ShaderCode s{code, size, nullptr};
+    pD3DCompile compile = debug ? D3DCompileFunction() : nullptr;
+    if (!compile) return s;
+    const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
+    ComPtr<ID3DBlob> blob, errors;
+    HRESULT hr = compile(source, std::strlen(source), name, nullptr, nullptr, entry, target, flags, 0, &blob, &errors);
     if (FAILED(hr)) {
-        Log("[ideX dx11] shader %s:%s failed to compile:\n%s\n", name, entry,
+        Log("[ideX dx11] shader %s:%s failed to compile, using the precompiled one:\n%s\n", name, entry,
             errors ? (const char*)errors->GetBufferPointer() : "(no message)");
-        return nullptr;
+        return s;
     }
-    return code;
+    s.data = blob->GetBufferPointer();
+    s.size = blob->GetBufferSize();
+    s.blob = std::move(blob);
+    return s;
 }
 
 } // namespace
@@ -630,29 +657,29 @@ bool Backend::Impl::Init() {
     ctx.As(&ctx1);
     const bool dbg = options.debugShaders;
 
-    auto uiVsCode = Compile(kShader_ui, "ui.hlsl", "VSMain", "vs_5_0", dbg);
-    auto uiPsCode = Compile(kShader_ui, "ui.hlsl", "PSMain", "ps_5_0", dbg);
-    auto blurVsCode = Compile(kShader_blur, "blur.hlsl", "VSFullscreen", "vs_5_0", dbg);
-    auto downCode = Compile(kShader_blur, "blur.hlsl", "PSDown", "ps_5_0", dbg);
-    auto upCode = Compile(kShader_blur, "blur.hlsl", "PSUp", "ps_5_0", dbg);
-    auto copyCode = Compile(kShader_blur, "blur.hlsl", "PSCopy", "ps_5_0", dbg);
-    auto compVsCode = Compile(kShader_composite, "composite.hlsl", "VSRect", "vs_5_0", dbg);
-    auto compHwCode = Compile(kShader_composite, "composite.hlsl", "PSHardware", "ps_5_0", dbg);
-    auto compBlendCode = Compile(kShader_composite, "composite.hlsl", "PSBlend", "ps_5_0", dbg);
-    if (!uiVsCode || !uiPsCode || !blurVsCode || !downCode || !upCode || !copyCode || !compVsCode || !compHwCode ||
-        !compBlendCode)
-        return false;
+#define IDEX_DX11_SHADER(file, entry, target)                                                                  \
+    LoadShader(kShaderCode_##file##_##entry, sizeof(kShaderCode_##file##_##entry), kShader_##file, #file ".hlsl", \
+               #entry, target, dbg)
+    const ShaderCode uiVsCode = IDEX_DX11_SHADER(ui, VSMain, "vs_5_0");
+    const ShaderCode uiPsCode = IDEX_DX11_SHADER(ui, PSMain, "ps_5_0");
+    const ShaderCode blurVsCode = IDEX_DX11_SHADER(blur, VSFullscreen, "vs_5_0");
+    const ShaderCode downCode = IDEX_DX11_SHADER(blur, PSDown, "ps_5_0");
+    const ShaderCode upCode = IDEX_DX11_SHADER(blur, PSUp, "ps_5_0");
+    const ShaderCode copyCode = IDEX_DX11_SHADER(blur, PSCopy, "ps_5_0");
+    const ShaderCode compVsCode = IDEX_DX11_SHADER(composite, VSRect, "vs_5_0");
+    const ShaderCode compHwCode = IDEX_DX11_SHADER(composite, PSHardware, "ps_5_0");
+    const ShaderCode compBlendCode = IDEX_DX11_SHADER(composite, PSBlend, "ps_5_0");
+#undef IDEX_DX11_SHADER
 
-    auto vs = [&](ID3DBlob* b, ComPtr<ID3D11VertexShader>& out) {
-        return SUCCEEDED(device->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &out));
+    auto vs = [&](const ShaderCode& c, ComPtr<ID3D11VertexShader>& out) {
+        return !Failed(device->CreateVertexShader(c.data, c.size, nullptr, &out));
     };
-    auto ps = [&](ID3DBlob* b, ComPtr<ID3D11PixelShader>& out) {
-        return SUCCEEDED(device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &out));
+    auto ps = [&](const ShaderCode& c, ComPtr<ID3D11PixelShader>& out) {
+        return !Failed(device->CreatePixelShader(c.data, c.size, nullptr, &out));
     };
-    if (!vs(uiVsCode.Get(), uiVS) || !vs(blurVsCode.Get(), blurVS) || !vs(compVsCode.Get(), compositeVS) ||
-        !ps(uiPsCode.Get(), uiPS) || !ps(downCode.Get(), blurDownPS) || !ps(upCode.Get(), blurUpPS) ||
-        !ps(copyCode.Get(), blurCopyPS) || !ps(compHwCode.Get(), compositeHwPS) ||
-        !ps(compBlendCode.Get(), compositeBlendPS))
+    if (!vs(uiVsCode, uiVS) || !vs(blurVsCode, blurVS) || !vs(compVsCode, compositeVS) || !ps(uiPsCode, uiPS) ||
+        !ps(downCode, blurDownPS) || !ps(upCode, blurUpPS) || !ps(copyCode, blurCopyPS) ||
+        !ps(compHwCode, compositeHwPS) || !ps(compBlendCode, compositeBlendPS))
         return false;
 
     const D3D11_INPUT_ELEMENT_DESC elements[] = {
@@ -662,7 +689,7 @@ bool Backend::Impl::Init() {
         {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(DrawVertex, color), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"PRIM", 0, DXGI_FORMAT_R32_UINT, 0, offsetof(DrawVertex, prim), D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    if (FAILED(device->CreateInputLayout(elements, 5, uiVsCode->GetBufferPointer(), uiVsCode->GetBufferSize(), &layout)))
+    if (Failed(device->CreateInputLayout(elements, 5, uiVsCode.data, uiVsCode.size, &layout)))
         return false;
 
     auto blendState = [&](bool enable, D3D11_BLEND src, D3D11_BLEND dst, ComPtr<ID3D11BlendState>& out) {

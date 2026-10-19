@@ -18,3 +18,7 @@ target_compile_features(dropin_dx11 PRIVATE cxx_std_20)
 if(MSVC)
     target_compile_options(dropin_dx11 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive- /EHsc>)
 endif()
+# Not linked to ideX, but its build regenerates the committed shader .inl files this target includes.
+if(TARGET ideX)
+    add_dependencies(dropin_dx11 ideX)
+endif()

@@ -52,24 +52,11 @@ endif()
 # ---------------------------------------------------------------------------
 if(IDEX_BACKEND_DX11)
     file(GLOB IDEX_DX11_SOURCES CONFIGURE_DEPENDS src/backends/dx11/*.cpp src/impl/ideX_impl_dx11.cpp)
-    file(GLOB IDEX_DX11_SHADERS CONFIGURE_DEPENDS src/backends/dx11/shaders/*.hlsl)
     target_sources(ideX PRIVATE ${IDEX_DX11_SOURCES})
 
-    # HLSL sources are embedded into shaders/dx11_shaders.inl (compiled at startup with D3DCompile).
-    # The .inl is committed so the drop-in build needs no CMake; it is regenerated here when a .hlsl changes.
-    if(IDEX_DX11_SHADERS)
-        set(IDEX_SHADER_INL ${CMAKE_CURRENT_SOURCE_DIR}/src/backends/dx11/shaders/dx11_shaders.inl)
-        add_custom_command(
-            OUTPUT ${IDEX_SHADER_INL}
-            COMMAND ${CMAKE_COMMAND} -DOUT=${IDEX_SHADER_INL} "-DIN=${IDEX_DX11_SHADERS}"
-                    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFiles.cmake
-            DEPENDS ${IDEX_DX11_SHADERS} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFiles.cmake
-            COMMENT "Embedding ideX DX11 shaders")
-        target_sources(ideX PRIVATE ${IDEX_DX11_SHADERS} ${IDEX_SHADER_INL})
-        set_source_files_properties(${IDEX_DX11_SHADERS} PROPERTIES HEADER_FILE_ONLY TRUE)
-    endif()
+    include(cmake/DX11Shaders.cmake)
     target_compile_definitions(ideX PUBLIC IDEX_BACKEND_DX11=1)
-    target_link_libraries(ideX PUBLIC d3d11 dxgi d3dcompiler dxguid)
+    target_link_libraries(ideX PUBLIC d3d11 dxgi dxguid)  # d3dcompiler_47.dll is loaded only for debugShaders
 endif()
 
 # ---------------------------------------------------------------------------
@@ -94,4 +81,10 @@ option(IDEX_BUILD_TESTS "Build ideX unit tests" ON)
 if(IDEX_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)
     enable_testing()
     add_subdirectory(tests)
+    if(IDEX_BACKEND_DX11)
+        # The committed shader bytecode must match the .hlsl files (it is what drop-in builds use).
+        add_test(NAME ideX_shader_bytecode
+                 COMMAND ${CMAKE_COMMAND} -DCHECK=ON -DOUT=${IDEX_SHADER_BYTECODE_INL} "-DHASH_OF=${IDEX_SHADER_FILES}"
+                         "-DHASH_EXTRA=${IDEX_SHADER_SETTINGS}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFiles.cmake)
+    endif()
 endif()
