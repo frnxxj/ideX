@@ -312,18 +312,23 @@ void DrawList::SdfQuad(u32 prim, Vec2 center, Vec2 half, u32 color) {
 }
 
 void DrawList::EmitMesh(const Paint& p, const Rect& paintBounds) {
-    Tessellator& tess = GetScratch().tess;
-    if (tess.indices.empty()) return;
+    const Tessellator& tess = GetScratch().tess;
+    EmitMesh(tess.vertices.data(), tess.vertices.size(), tess.indices.data(), tess.indices.size(), p, paintBounds);
+}
+
+void DrawList::EmitMesh(const TessVertex* verts, size_t vertexCount, const u32* idx, size_t indexCount,
+                        const Paint& p, const Rect& paintBounds) {
+    if (indexCount == 0) return;
     u32 prim;
     GpuPrim& g = NewPrim(PrimType::Mesh, 0, prim);
     Set4(g.shape, 0.0f, 0.0f, paintBounds.w * 0.5f, paintBounds.h * 0.5f);
     SetPaint(g, p, paintBounds);
     const Transform2D& t = transformStack_.back();
     u32 base = u32(vertices_.size());
-    for (const TessVertex& v : tess.vertices)
-        vertices_.push_back({t.Apply(v.pos), {}, v.pos, AlphaWhite(v.alpha), prim});
+    for (size_t i = 0; i < vertexCount; ++i)
+        vertices_.push_back({t.Apply(verts[i].pos), {}, verts[i].pos, AlphaWhite(verts[i].alpha), prim});
     u32 start = u32(indices_.size());
-    for (u32 i : tess.indices) indices_.push_back(base + i);
+    for (size_t i = 0; i < indexCount; ++i) indices_.push_back(base + idx[i]);
     CommitDraw(start, nullptr, false);
 }
 

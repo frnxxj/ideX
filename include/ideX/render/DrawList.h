@@ -4,12 +4,15 @@
 #include "Paint.h"
 #include "Path.h"
 #include "RenderBackend.h"
+#include "Svg.h"
 
 #include <span>
 #include <string_view>
 #include <vector>
 
 namespace ideX {
+
+struct TessVertex;  // internal (src/render/Tessellator.h)
 
 struct ShadowDesc {
     Vec2 offset{0.0f, 4.0f};
@@ -116,6 +119,11 @@ public:
     void Text(const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& p,
               const TextOptions& options);
 
+    // --- Vector images ---------------------------------------------------------
+    // Draws an SVG into `dst` (fit, alignment, tint, opacity in `options`). Tessellated meshes are
+    // cached in the image per device-pixel scale, so repeated draws do not re-flatten anything.
+    void Svg(const SvgImage& image, const Rect& dst, const SvgDrawOptions& options = {});
+
     // --- Recorded data (consumed by Renderer) ----------------------------------
     const std::vector<DrawVertex>& Vertices() const { return vertices_; }
     const std::vector<u32>& Indices() const { return indices_; }
@@ -146,6 +154,8 @@ private:
     void SdfQuad(u32 prim, Vec2 center, Vec2 half, u32 color = 0xFFFFFFFFu);
     void PushQuad(u32 prim, const Vec2 corners[4], Vec2 localOrigin, const Vec2 uvs[4], const u32 colors[4]);
     void EmitMesh(const Paint& p, const Rect& paintBounds);
+    void EmitMesh(const TessVertex* vertices, size_t vertexCount, const u32* indices, size_t indexCount,
+                  const Paint& p, const Rect& paintBounds);
     // Merges indices_[indexStart..] into the current Draw command or opens a new one.
     void CommitDraw(u32 indexStart, ITexture* texture, bool textured);
     void TextLines(const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& p,

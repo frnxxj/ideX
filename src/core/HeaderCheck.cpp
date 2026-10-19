@@ -10,6 +10,7 @@
 #include "ideX/render/Path.h"
 #include "ideX/render/RenderBackend.h"
 #include "ideX/render/Renderer.h"
+#include "ideX/render/Svg.h"
 
 #include "ideX/anim/Anim.h"
 #include "ideX/anim/AnimTraits.h"
