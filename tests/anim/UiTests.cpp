@@ -608,6 +608,27 @@ TEST(Redraw_IdleAndContinuous) {
     CHECK(!f.ctx.NeedsRedraw());
 }
 
+TEST(Tooltip_SuppressedAfterClick) {
+    Fixture f;
+    auto* b = f.root->Add<Button>("click");
+    b->tooltip = "tip";
+    f.Settle(0.5f);
+    // Move and click within the same frame: the click must keep the tooltip away.
+    f.Click(b->Bounds().Center());
+    f.Settle(1.5f);
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* t = dynamic_cast<Tooltip*>(c.get())) CHECK(!t->IsShown() && !t->visible);
+    // Leaving and coming back shows it again.
+    f.Move({390.0f, 290.0f});
+    f.Frame();
+    f.Move(b->Bounds().Center());
+    f.Settle(1.5f);
+    bool shown = false;
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* t = dynamic_cast<Tooltip*>(c.get())) shown = t->IsShown();
+    CHECK(shown);
+}
+
 // Builds one of everything.
 static void BuildGallery(Widget* root) {
     auto* tabs = root->Add<Tabs>();

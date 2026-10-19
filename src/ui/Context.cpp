@@ -46,6 +46,12 @@ public:
 
 bool IsInSubtree(const Widget* root, const Widget* w) { return w && (w == root || root->IsAncestorOf(w)); }
 
+Widget* TooltipSourceOf(Widget* w) {
+    for (; w; w = w->Parent())
+        if (!w->tooltip.empty()) return w;
+    return nullptr;
+}
+
 } // namespace
 
 // ===========================================================================
@@ -316,6 +322,8 @@ void Context::OnMouseButton(MouseButton b, bool down, Vec2 pos, KeyMods mods, in
         ClosePopupsOutside(pos);
         Widget* target = HitTest(pos);
         if (!capture_) SetHoverChain(target);
+        // Remember whose tooltip got suppressed, so it stays hidden until the mouse moves elsewhere.
+        tooltipSource_ = TooltipSourceOf(hoverTarget_);
 
         if (b == MouseButton::Left) {
             // Focus follows the click: nearest focusable ancestor, or nothing.
@@ -379,6 +387,7 @@ void Context::OnMouseWheel(Vec2 delta, Vec2 pos) {
     dirty_ = true;
     if (tooltip_) tooltip_->Hide();
     tooltipSuppressed_ = true;
+    tooltipSource_ = TooltipSourceOf(hoverTarget_);
     Widget* target = capture_ ? capture_ : HitTest(pos);
     for (Widget* w = target; w; w = w->parent_) {
         if (!w->IsEnabled()) continue;
@@ -552,12 +561,7 @@ void Context::UpdateTooltip(float dt) {
     bool anyDown = false;
     for (bool d : buttons_) anyDown |= d;
     if (mouseInside_ && !capture_ && !anyDown) {
-        for (Widget* w = hoverTarget_; w; w = w->parent_) {
-            if (!w->tooltip.empty()) {
-                src = w;
-                break;
-            }
-        }
+        src = TooltipSourceOf(hoverTarget_);
     }
     if (src != tooltipSource_) {
         tooltipSource_ = src;

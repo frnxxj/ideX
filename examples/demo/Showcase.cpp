@@ -682,7 +682,7 @@ public:
         for (int i = 0; i < 3; ++i) {
             Rect track{c.x, c.y + float(i) * 26.0f + 4.0f, c.w, 18.0f};
             dl.FillRect(track, t.track, CornerRadii(9.0f));
-            float w = std::max(0.0f, v_[i]) * track.w;
+            float w = std::clamp(v_[i], 0.0f, 1.0f) * track.w;  // overshooting easings stay inside the track
             if (w > 1.0f) dl.FillRect({track.x, track.y, std::max(18.0f, w), track.h}, fixed[i], CornerRadii(9.0f));
         }
         // Playhead.
