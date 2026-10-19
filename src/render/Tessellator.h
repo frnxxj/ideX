@@ -2,8 +2,14 @@
 
 #include "ideX/render/Path.h"
 
+#include <memory>
 #include <span>
 #include <vector>
+
+namespace mapbox::detail {
+template <typename N>
+class Earcut;
+} // namespace mapbox::detail
 
 namespace ideX {
 
@@ -21,14 +27,19 @@ struct TessContour {
 // ---------------------------------------------------------------------------
 // Tessellator: converts strokes and fills into triangles with an anti-aliased
 // fringe carried in vertex alpha. Output accumulates in `vertices` / `indices`
-// until Clear(); scratch buffers are reused, so steady-state use does not allocate
-// (except inside earcut for concave fills).
+// until Clear(); scratch buffers (including earcut's node pool) are reused, so steady-state use does
+// not allocate once the buffers have grown to the largest input.
 //
 // `aa` is the fringe width in user units (one device pixel), `tolerance` the max
 // geometric error of round joins / caps in user units.
 // ---------------------------------------------------------------------------
 class Tessellator {
 public:
+    Tessellator();
+    ~Tessellator();
+    Tessellator(const Tessellator&) = delete;
+    Tessellator& operator=(const Tessellator&) = delete;
+
     std::vector<TessVertex> vertices;
     std::vector<u32> indices;
 
@@ -115,6 +126,10 @@ private:
     std::vector<u32> outStart_, outList_;
     std::vector<u8> used_;
     std::vector<Vec2> loopPts_;
+    std::vector<u32> remap_;
+    std::vector<u32> fillPos_;
+    std::vector<Ring> loops_;
+    std::unique_ptr<mapbox::detail::Earcut<u32>> earcut_;  // created on the first concave fill
 };
 
 } // namespace ideX

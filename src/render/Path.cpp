@@ -151,20 +151,24 @@ Rect Path::Bounds() const {
     return Rect::FromMinMax(mn, mx);
 }
 
-void Path::Flatten(std::vector<Contour>& out, float tolerance) const {
+void Path::Flatten(FlatContours& out, float tolerance) const {
+    out.Clear();
     tolerance = std::max(tolerance, 0.01f);
-    Contour* cur = nullptr;
+    FlatContours::Range* cur = nullptr;
     Vec2 last;
     size_t pi = 0;
     auto begin = [&](Vec2 p) {
-        out.push_back({});
-        cur = &out.back();
-        cur->points.push_back(p);
+        out.contours.push_back({u32(out.points.size()), 1, false});
+        cur = &out.contours.back();
+        out.points.push_back(p);
         last = p;
     };
     auto add = [&](Vec2 p) {
         if (!cur) begin(last);
-        if ((p - cur->points.back()).LengthSq() > 1e-10f) cur->points.push_back(p);
+        if ((p - out.points.back()).LengthSq() > 1e-10f) {
+            out.points.push_back(p);
+            ++cur->count;
+        }
         last = p;
     };
 
@@ -203,13 +207,24 @@ void Path::Flatten(std::vector<Contour>& out, float tolerance) const {
             if (cur) {
                 cur->closed = true;
                 // Drop a duplicated end point that equals the start.
-                if (cur->points.size() > 1 && (cur->points.back() - cur->points.front()).LengthSq() < 1e-8f)
-                    cur->points.pop_back();
-                last = cur->points.front();
+                if (cur->count > 1 && (out.points.back() - out.points[cur->begin]).LengthSq() < 1e-8f) {
+                    out.points.pop_back();
+                    --cur->count;
+                }
+                last = out.points[cur->begin];
                 cur = nullptr;
             }
             break;
         }
+    }
+}
+
+void Path::Flatten(std::vector<Contour>& out, float tolerance) const {
+    FlatContours flat;
+    Flatten(flat, tolerance);
+    for (const FlatContours::Range& r : flat.contours) {
+        std::span<const Vec2> pts = flat.Points(r);
+        out.push_back({std::vector<Vec2>(pts.begin(), pts.end()), r.closed});
     }
 }
 

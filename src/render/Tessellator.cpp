@@ -21,6 +21,9 @@ template <> struct nth<1, ideX::Vec2> {
 
 namespace ideX {
 
+Tessellator::Tessellator() = default;
+Tessellator::~Tessellator() = default;
+
 namespace {
 
 int ArcSteps(float angle, float radius, float tolerance) {
@@ -550,7 +553,8 @@ void Tessellator::ResolveCrossings(FillRule rule) {
     // Crossings closer than a hair are the same point (three or more edges through one spot).
     float mergeEps = 1e-5f;
     for (const Ring& r : rings_) mergeEps = std::max(mergeEps, std::sqrt(std::fabs(r.area)) * 1e-6f);
-    std::vector<u32> remap(crossPts_.size());
+    std::vector<u32>& remap = remap_;
+    remap.resize(crossPts_.size());
     for (u32 i = 0; i < crossPts_.size(); ++i) {
         remap[i] = i;
         for (u32 j = 0; j < i; ++j) {
@@ -613,7 +617,8 @@ void Tessellator::ResolveCrossings(FillRule rule) {
     for (u32 v = 0; v < vertexCount; ++v) outStart_[v + 1] += outStart_[v];
     outList_.resize(subEdges_.size());
     {
-        std::vector<u32> fillPos(outStart_.begin(), outStart_.end() - 1);
+        std::vector<u32>& fillPos = fillPos_;
+        fillPos.assign(outStart_.begin(), outStart_.end() - 1);
         for (u32 i = 0; i < subEdges_.size(); ++i) outList_[fillPos[subEdges_[i].from]++] = i;
     }
 
@@ -621,7 +626,8 @@ void Tessellator::ResolveCrossings(FillRule rule) {
     // filled face (two regions touching at a point become two loops).
     used_.assign(subEdges_.size(), 0);
     loopPts_.clear();
-    std::vector<Ring> loops;
+    std::vector<Ring>& loops = loops_;
+    loops.clear();
     for (u32 first = 0; first < subEdges_.size(); ++first) {
         if (used_[first]) continue;
         used_[first] = 1;
@@ -757,7 +763,8 @@ void Tessellator::Fill(std::span<const TessContour> contours, float aa, FillRule
         }
     }
 
-    mapbox::detail::Earcut<u32> earcut;
+    if (!earcut_) earcut_ = std::make_unique<mapbox::detail::Earcut<u32>>();
+    mapbox::detail::Earcut<u32>& earcut = *earcut_;
     for (size_t oi = 0; oi < rings_.size(); ++oi) {
         const Ring& outer = rings_[oi];
         if (outer.depth < 0 || (outer.depth & 1)) continue;

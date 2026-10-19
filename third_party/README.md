@@ -19,4 +19,6 @@ rendering, auto-hinting). Build-system files were removed. Two configuration hea
   are disabled (only needed for compressed PCF / WOFF fonts).
 
 The FreeType sources are compiled by `src/ideX_freetype.c` (both in the drop-in build and in CMake).
-earcut and nanosvg are unchanged single headers.
+nanosvg is an unchanged single header. earcut.hpp has one local change (marked "ideX change"): its node
+pool keeps its memory blocks between calls and the hole queue is a member, so the tessellator's reused
+Earcut object does not allocate in steady frames.

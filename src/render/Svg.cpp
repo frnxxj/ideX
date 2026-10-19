@@ -62,28 +62,27 @@ constexpr size_t kMaxCacheEntries = 4;  // e.g. the same icon drawn at a few siz
 
 struct BuildScratch {
     Tessellator tess;
-    std::vector<Path::Contour> contours;
+    Path::FlatContours flat;
     std::vector<TessContour> tessContours;
 };
 
 void Tessellate(const SvgShape& s, float aa, SvgMeshCache::Mesh& fill, SvgMeshCache::Mesh& stroke) {
     static thread_local BuildScratch b;
-    b.contours.clear();
-    s.path.Flatten(b.contours, aa * 0.25f);
+    s.path.Flatten(b.flat, aa * 0.25f);
     auto copy = [&](SvgMeshCache::Mesh& m) {
         m.vertices.assign(b.tess.vertices.begin(), b.tess.vertices.end());
         m.indices.assign(b.tess.indices.begin(), b.tess.indices.end());
     };
     if (s.hasFill) {
         b.tessContours.clear();
-        for (const Path::Contour& c : b.contours) b.tessContours.push_back({c.points, true});
+        for (const auto& c : b.flat.contours) b.tessContours.push_back({b.flat.Points(c), true});
         b.tess.Clear();
         b.tess.Fill(b.tessContours, aa, s.fillRule);
         copy(fill);
     }
     if (s.hasStroke) {
         b.tessContours.clear();
-        for (const Path::Contour& c : b.contours) b.tessContours.push_back({c.points, c.closed});
+        for (const auto& c : b.flat.contours) b.tessContours.push_back({b.flat.Points(c), c.closed});
         b.tess.Clear();
         b.tess.Stroke(b.tessContours, s.strokeStyle, aa, aa * 0.25f);
         copy(stroke);
