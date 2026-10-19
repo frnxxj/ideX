@@ -87,7 +87,7 @@ void Window::OnUpdate(float) {
         Rect area = p->ContentRect();
         if (!area.IsEmpty()) {
             Vec2& pos = layout.position;
-            pos.x = std::clamp(pos.x, -Bounds().w + 80.0f, std::max(0.0f, area.w - 80.0f));
+            pos.x = std::clamp(pos.x, std::min(0.0f, 80.0f - Bounds().w), std::max(0.0f, area.w - 80.0f));
             pos.y = std::clamp(pos.y, 0.0f, std::max(0.0f, area.h - kTitleHeight));
         }
     }
