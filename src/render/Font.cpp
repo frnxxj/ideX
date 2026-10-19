@@ -1,7 +1,8 @@
 #include "FontSystem.h"
 
-#include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 
 #include FT_ADVANCES_H
 
@@ -58,20 +59,17 @@ Font::~Font() {
     if (impl_->face) FT_Done_Face(impl_->face);
 }
 
-FontPtr Font::LoadFromFile(const std::string& path, int faceIndex) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return nullptr;
-    std::vector<u8> data;
-    if (std::fseek(f, 0, SEEK_END) == 0) {
-        long size = std::ftell(f);
-        if (size > 0) {
-            data.resize(size_t(size));
-            std::fseek(f, 0, SEEK_SET);
-            if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
-        }
-    }
-    std::fclose(f);
-    if (data.empty()) return nullptr;
+FontPtr Font::LoadFromFile(const std::string& utf8Path, int faceIndex) {
+    // The path is UTF-8: going through std::filesystem::path keeps non-ASCII characters intact on
+    // Windows, where fopen() would interpret the bytes in the ANSI code page.
+    std::ifstream file(std::filesystem::path(reinterpret_cast<const char8_t*>(utf8Path.c_str())),
+                       std::ios::binary | std::ios::ate);
+    if (!file) return nullptr;
+    std::streamoff size = file.tellg();
+    if (size <= 0) return nullptr;
+    std::vector<u8> data(static_cast<size_t>(size));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char*>(data.data()), std::streamsize(size))) return nullptr;
     return LoadFromMemory(std::move(data), faceIndex);
 }
 

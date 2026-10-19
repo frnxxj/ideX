@@ -33,7 +33,8 @@ struct TextLine {
 // ---------------------------------------------------------------------------
 class Font {
 public:
-    static FontPtr LoadFromFile(const std::string& path, int faceIndex = 0);
+    // `utf8Path` may contain any Unicode characters (converted to a wide path on Windows).
+    static FontPtr LoadFromFile(const std::string& utf8Path, int faceIndex = 0);
     static FontPtr LoadFromMemory(std::vector<u8> data, int faceIndex = 0);
 
     // Font used when a draw call / widget does not specify one.

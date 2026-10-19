@@ -3,6 +3,9 @@
 #include "TestFonts.h"
 #include "render/FontSystem.h"
 
+#include <filesystem>
+#include <system_error>
+
 using namespace ideX;
 
 const FontPtr& TestFont() {
@@ -181,4 +184,33 @@ TEST(FontAtlasGlyphsAndReset) {
     fs.TakeDirtyRegion(x, y, w, h);
     CHECK(w == FontSystem::kAtlasSize && h == FontSystem::kAtlasSize);  // reset marks everything dirty
     CHECK(!fs.HasDirtyRegion());
+}
+
+// Issue #2: UTF-8 paths with non-ASCII characters (fopen would use the ANSI code page on Windows).
+TEST(FontLoadFromUnicodePath) {
+    namespace fs = std::filesystem;
+    const fs::path source = "C:/Windows/Fonts/segoeui.ttf";
+    std::error_code ec;
+    if (!fs::exists(source, ec)) {
+        std::printf("  (skipped: C:/Windows/Fonts/segoeui.ttf not available)\n");
+        return;
+    }
+    const fs::path dir = fs::temp_directory_path(ec) / u8"ideX тест шрифтов Ёж";
+    fs::create_directories(dir, ec);
+    const fs::path copy = dir / u8"Шрифт.ttf";
+    fs::copy_file(source, copy, fs::copy_options::overwrite_existing, ec);
+    REQUIRE(!ec);
+    const std::u8string u8 = copy.u8string();
+    const std::string utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    CHECK(utf8.find("\xD0\xA8") != std::string::npos);  // "Ш" really is in the UTF-8 string
+
+    FontPtr font = Font::LoadFromFile(utf8);
+    CHECK(font != nullptr);
+    if (font) {
+        CHECK(font->FamilyName() == "Segoe UI");
+        CHECK(font->FindGlyph(0x416).index != 0);
+    }
+    CHECK(Font::LoadFromFile(reinterpret_cast<const char*>((dir / u8"нет.ttf").u8string().c_str())) == nullptr);
+    font.reset();
+    fs::remove_all(dir, ec);
 }
