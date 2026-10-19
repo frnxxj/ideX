@@ -3,6 +3,8 @@
 #include "ideX/ui/Context.h"
 #include "ideX/ui/Widget.h"
 
+#include "../render/FontSystem.h"
+
 #include <memory>
 #include <vector>
 
@@ -87,6 +89,10 @@ void Render() {
     d.displaySize = ctx.ViewportSize();
     d.pixelScale = ctx.PixelScale();
     d.valid = true;
+    // Glyphs that did not fit into the font atlas were dropped from this frame (the atlas grows after it
+    // is rendered): on-demand hosts must draw once more. Lists recorded later (drawing after Render())
+    // are covered by Renderer::WantsRedraw().
+    if (FontSystem::Get().Full()) g.io.needsRedraw = true;
 }
 
 DrawData* GetDrawData() {

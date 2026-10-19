@@ -38,6 +38,14 @@ class Widget;
 //     ideX::DestroyContext();
 //
 // Standalone apps can use ideX::Application instead, which does all of this internally.
+//
+// Limitations:
+// - Threading: ideX is single-threaded. Contexts, widgets, fonts, DrawLists and Renderers must all be
+//   used from one thread (the UI thread); nothing is internally synchronized.
+// - The ImplWin32 / ImplDX11 backends keep one window and one device in static state, so this API
+//   drives a single window. For several windows (or devices) create one ui::Context and one Renderer
+//   per window yourself: Renderers share the glyph atlas and each uploads what it has not seen yet, and
+//   Animator::Global() is ticked by exactly one live Context.
 // ===========================================================================
 
 // Per-frame inputs (filled by the platform backend) and outputs (read them before forwarding
@@ -51,7 +59,9 @@ struct FrameIO {
     // --- Outputs (updated by NewFrame) ------------------------------------------
     bool wantCaptureMouse = false;     // the mouse is over (or dragging) a UI widget
     bool wantCaptureKeyboard = false;  // a UI widget has keyboard focus
-    bool needsRedraw = true;           // the UI changed or animates (hosts that render on demand)
+    // The UI changed or animates, or the last Render() dropped glyphs (font atlas overflow): hosts that
+    // render on demand draw another frame while it is true. Set by NewFrame(), may be raised by Render().
+    bool needsRedraw = true;
 };
 
 // What the renderer backend draws: background list, UI, foreground list.

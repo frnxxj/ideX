@@ -37,12 +37,30 @@ struct AtlasGlyph {
     float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
     int left = 0, top = 0;   // bitmap offset from pen position (pixels, y up)
     int width = 0, height = 0;
+    u32 shelf = 0;           // internal: shelf holding the bitmap (LRU eviction)
 };
 
-// Owns the FreeType library and the shared R8 glyph atlas.
+// ---------------------------------------------------------------------------
+// FontSystem: owns the FreeType library and the shared R8 glyph atlas.
+//
+// The atlas is packed in shelves (rows of glyphs of similar height). Every lookup marks its shelf as
+// used in the current frame; when the atlas is full, the least recently used shelf that the current
+// frame has not touched is cleared and reused, so text never disappears for a frame. When one frame
+// needs more glyphs than fit, the glyphs that did not fit are dropped (Full(), Renderer::WantsRedraw())
+// and the atlas doubles its size at the next NewFrame(), up to kMaxAtlasSize.
+//
+// Uploads are tracked per consumer: every change bumps Version() and the version of the 16-row bands it
+// touched, and each Renderer remembers the version it uploaded last (ForEachDirtyBand), so any number
+// of renderers / devices see every glyph.
+//
+// Threading: not thread-safe. Fonts, layouts, DrawLists that draw text and Renderers must be used from
+// one thread (the UI thread).
+// ---------------------------------------------------------------------------
 class FontSystem {
 public:
-    static constexpr int kAtlasSize = 2048;
+    static constexpr int kInitialAtlasSize = 2048;
+    static constexpr int kMaxAtlasSize = 4096;
+    static constexpr int kBandHeight = 16;   // upload granularity (rows)
     static constexpr int kSubpixelBins = 4;  // horizontal sub-pixel positions (1/4 px)
 
     static FontSystem& Get();
@@ -53,40 +71,65 @@ public:
     // Rasterization size actually used for a requested pixel size (limits atlas churn).
     static float QuantizeSize(float sizePx);
 
-    // Returns nullptr when the glyph is empty (space) or the atlas is full this frame.
+    // Returns nullptr when the glyph is empty (space) or did not fit into the atlas this frame.
     const AtlasGlyph* GetGlyph(const Font::Impl& font, u32 glyphIndex, float sizePx, int subpixel);
 
-    // Called once per frame after rendering: evicts everything if the atlas filled up.
+    // Called by every Renderer after rendering: starts a new LRU frame and grows the atlas if glyphs were
+    // dropped.
     void NewFrame();
 
+    // Atlas texture: AtlasSize() x AtlasSize() R8 texels.
+    int AtlasSize() const { return size_; }
     const u8* Pixels() const { return pixels_.data(); }
-    bool HasDirtyRegion() const { return dirtyMaxX_ > dirtyMinX_; }
-    // Dirty region (x, y, w, h); cleared by the renderer after upload.
-    void TakeDirtyRegion(int& x, int& y, int& w, int& h);
-    // Incremented whenever the atlas is cleared (cached glyph UVs become invalid).
+    // Incremented by every change of the pixels.
+    u64 Version() const { return version_; }
+    // Calls fn(y, height) for every run of rows changed after version `since` (full texture width).
+    template <class Fn>
+    void ForEachDirtyBand(u64 since, Fn&& fn) const {
+        const int bands = size_ / kBandHeight;
+        for (int b = 0; b < bands;) {
+            if (bandVersion_[size_t(b)] <= since) {
+                ++b;
+                continue;
+            }
+            int first = b;
+            while (b < bands && bandVersion_[size_t(b)] > since) ++b;
+            fn(first * kBandHeight, (b - first) * kBandHeight);
+        }
+    }
+    // Incremented whenever cached glyph UVs become invalid (a shelf was evicted or the atlas grew):
+    // DrawLists recorded before that must be recorded again.
     u32 Generation() const { return generation_; }
+    // True when a glyph did not fit since the last NewFrame() (it was dropped from that frame).
     bool Full() const { return full_; }
     size_t GlyphCount() const { return glyphs_.size(); }
+    u64 FrameIndex() const { return frame_; }
 
 private:
     FontSystem();
     ~FontSystem();
-    bool Allocate(int w, int h, int& outX, int& outY);
-    void Reset();
-    void MarkDirty(int x, int y, int w, int h);
+    bool Allocate(int w, int h, int& outX, int& outY, u32& outShelf);
+    bool EvictShelf(int height);
+    void Grow();
+    void MarkDirty(int y, int h);
 
     struct Shelf {
         int y, height, x;
+        u64 lastUsed = 0;        // frame of the last lookup of one of its glyphs
+        std::vector<u64> keys;   // glyphs stored in the shelf
     };
 
     FT_Library library_ = nullptr;
     u32 fontIdCounter_ = 0;
+    int size_ = kInitialAtlasSize;
     std::vector<u8> pixels_;
     std::vector<Shelf> shelves_;
     int nextShelfY_ = 1;
     bool full_ = false;
     u32 generation_ = 0;
-    int dirtyMinX_ = 0, dirtyMinY_ = 0, dirtyMaxX_ = 0, dirtyMaxY_ = 0;
+    u64 frame_ = 1;
+    u64 version_ = 1;
+    std::vector<u64> bandVersion_;
     std::unordered_map<u64, AtlasGlyph> glyphs_;
     std::unordered_map<u64, bool> emptyGlyphs_;
 };

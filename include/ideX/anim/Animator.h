@@ -58,8 +58,9 @@ private:
 //
 // A ui::Context owns one and makes it current while it dispatches input,
 // updates and renders, so widgets' animations land there automatically.
-// Animations started outside any context go to Animator::Global(), which the
-// first Context ticks as well.
+// Animations started outside any context go to Animator::Global(), which one
+// live Context ticks as well (the first one created; when it is destroyed, the oldest remaining one
+// takes over). Animators are not thread-safe: use them on the UI thread.
 // ---------------------------------------------------------------------------
 class Animator : NonCopyable {
 public:

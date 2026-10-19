@@ -18,8 +18,10 @@ namespace ideX {
 //     const DrawList* lists[] = {&background, &ui, &overlay};
 //     renderer.Render(lists, width, height, dpiScale, Colors::Black);
 //
-// All buffers are reused between frames. Use one Renderer per FontSystem
-// (i.e. one per process): it consumes the atlas dirty region.
+// All buffers are reused between frames. Any number of Renderers (windows, devices) can
+// coexist: each uploads the parts of the shared glyph atlas it has not seen yet.
+//
+// Threading: Renderers, DrawLists and fonts are used from one thread (not thread-safe).
 // ===========================================================================
 class Renderer {
 public:
@@ -48,8 +50,9 @@ public:
     ITexture* FontAtlas() const;
     ITexture* GradientLut() const;
     const Stats& LastStats() const;
-    // True when the last frame dropped glyphs because the font atlas overflowed (it is cleared after
-    // the frame): render once more so the text appears.
+    // True when the last frame dropped glyphs because they did not fit into the font atlas (it grows
+    // after the frame): render once more so the text appears. Integration (ideX::Render) folds this
+    // into FrameIO::needsRedraw already; standalone hosts that render on demand should check it.
     bool WantsRedraw() const;
 
     // Gradient row as stored in the LUT (256 RGBA8 texels, straight alpha). Exposed for tests / tools.

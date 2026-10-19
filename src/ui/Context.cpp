@@ -11,7 +11,13 @@
 namespace ideX::ui {
 namespace {
 
+// Animator::Global() is ticked by exactly one context: the first one created, then (when it is
+// destroyed) the oldest live one. Contexts are created and used on one thread.
 Context* g_globalAnimatorOwner = nullptr;
+std::vector<Context*>& LiveContexts() {
+    static std::vector<Context*> contexts;
+    return contexts;
+}
 
 // Overlay root: popups place themselves around their anchors, everything else at
 // layout.position, kept inside the viewport.
@@ -63,6 +69,7 @@ Context::Context() : theme_(Theme::Dark()) {
     overlay_ = std::make_unique<OverlayLayer>();
     overlay_->SetContextRecursive(this);
     tooltip_ = overlay_->Add<Tooltip>();
+    LiveContexts().push_back(this);
     if (!g_globalAnimatorOwner) {
         g_globalAnimatorOwner = this;
         ownsGlobalAnimator_ = true;
@@ -74,7 +81,16 @@ Context::~Context() {
     popups_.clear();
     root_.reset();
     overlay_.reset();
-    if (ownsGlobalAnimator_) g_globalAnimatorOwner = nullptr;
+    std::vector<Context*>& live = LiveContexts();
+    std::erase(live, this);
+    if (ownsGlobalAnimator_) {
+        // Hand Animator::Global() to the oldest remaining context so global animations keep running.
+        g_globalAnimatorOwner = live.empty() ? nullptr : live.front();
+        if (g_globalAnimatorOwner) {
+            g_globalAnimatorOwner->ownsGlobalAnimator_ = true;
+            g_globalAnimatorOwner->Invalidate();
+        }
+    }
 }
 
 Widget* Context::Root() { return root_.get(); }
