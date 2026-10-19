@@ -35,6 +35,8 @@
 - CMake подключает `examples/<name>`, `tests/` и `Application_Win32_DX11.cpp`, только если они существуют.
 
 > **Шаг 0 выполнен:** сборка проходит, первый коммит сделан. От него ветвятся все три потока.
+>
+> **Потоки A, B и C завершены и слиты в `main`.** Сборка Debug/Release без предупреждений, тесты `ideX_render_tests`, `ideX_anim_tests` и `ideX_ui_tests` проходят. Запуск: `examples/demo` (витрина UI) и `examples/backend_test` (все примитивы и эффекты, ключ `--screenshot`).
 
 ---
 
