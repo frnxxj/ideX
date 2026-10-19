@@ -12,13 +12,14 @@ backends without touching UI code.
 
 ## Features
 
-- **DrawList.** Rectangles with per-corner radii, ellipses, arcs, lines, polylines, Bezier curves and paths (convex, concave, with holes). Strokes with miter/round/bevel joins, butt/round/square caps, dashes and trimming. Basic shapes are anti-aliased analytically with SDFs in the shader.
+- **DrawList.** Rectangles with per-corner radii, ellipses, arcs, lines, polylines, Bezier curves and paths (convex, concave, with holes, non-zero or even-odd fill rule). Strokes with miter/round/bevel joins, butt/round/square caps, dashes and trimming. Basic shapes are anti-aliased analytically with SDFs in the shader.
 - **Figma-style fills.** Solid, plus linear / radial / angular / diamond gradients. Gradient stops can blend in sRGB, Linear, HSV, HSL, Oklab or Oklch.
 - **Effects.** Background blur (Dual Kawase), Gaussian drop and inner shadows, noise, layers with opacity, blur and 17 blend modes, rounded clips.
 - **Colors.** `Color` plus separate `RGBA8`, `HSV`, `HSL`, `Oklab` and `Oklch` structs, and hex literals.
+- **SVG.** Load SVG files and draw them through DrawList with cached meshes, fit modes and tinting; `SvgIcon` widget for themed icons.
 - **Text.** FreeType, a shared glyph atlas, subpixel positioning, word wrapping and ellipsis, fallback fonts. Cyrillic and other non-Latin scripts work.
 - **Animation.** Analytically solved springs (stable at any dt), easing and cubic-bezier curves, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
-- **UI.** Widget tree, flex layout, themes, tooltips, popups, focus and Tab navigation. Widgets: Panel, Label, Button, Checkbox, Toggle, Slider, ProgressBar, Spinner, TextBox, ScrollView, ComboBox, Tabs, Window, Image, Separator.
+- **UI.** Widget tree, flex layout, themes, tooltips, popups, focus and Tab navigation. Widgets: Panel, Label, Button, Checkbox, Toggle, Slider, ProgressBar, Spinner, TextBox, ScrollView, ComboBox, Tabs, Window, Image, SvgIcon, Separator.
 - **Two DX11 modes.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` on top of their frame (overlay). In embedded mode the D3D11 state is saved and restored.
 - **Low resource use.** Nothing is rendered while nothing changes. Animations run on vsync through a waitable swap chain.
 
@@ -41,7 +42,7 @@ ctest --test-dir build -C Release
 
 Examples after the build:
 
-- `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects and animations.
+- `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects, animations and SVG (`--tab 4` opens the SVG page).
 - `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG.
 
 To use ideX in your project, add it as a subdirectory (`add_subdirectory(ideX)`) and link your target against `ideX`.
@@ -136,6 +137,25 @@ dl.FillRect(r, 0xFF8000_rgb);
 Color c = Colors::Blue.Lighten(0.1f).RotateHue(20).WithAlpha(0.8f);
 Color mid = Color::Mix(Colors::Red, Colors::Blue, 0.5f, ColorSpace::Oklab);
 ```
+
+## SVG
+
+SVG files are parsed with nanosvg, converted into ideX paths and paints, and tessellated once. The meshes are
+cached inside the image and rebuilt only when the device-pixel scale changes noticeably, so drawing an SVG
+every frame costs no parsing or curve flattening.
+
+```cpp
+auto logo = SvgImage::FromFile("assets/logo.svg");          // or SvgImage::FromMemory(svgText)
+dl.Svg(*logo, {20, 20, 64, 64});                             // original colors, aspect ratio kept
+dl.Svg(*logo, {100, 20, 24, 24}, {.tint = Colors::White});   // single-color icon
+dl.Svg(*logo, {140, 20, 200, 80}, {.fit = SvgFit::Cover});   // fill the box, clip the overflow
+
+auto* icon = row->Add<SvgIcon>(logo, 20.0f);   // color follows the theme
+icon->hoverColor = Colors::Sky;                // animated color change on hover
+```
+
+Supported: paths and basic shapes, solid fills, linear and radial gradients (with `gradientTransform`),
+`fill-rule`, stroke width / caps / joins / miter / dashes, opacity, `paint-order` and `currentColor`.
 
 ## Animation
 
@@ -242,4 +262,4 @@ The project is at an early stage, and the API may still change. Known limitation
 - Paths and concave fills still allocate memory every frame.
 - Layers are rendered into textures the size of the whole render target.
 - If the host's render target is typed `_SRGB` (not typeless), colors get encoded twice.
-- SVG is not supported yet; work is in progress.
+- SVG: `<text>`, `<image>`, `<use>`/`<symbol>`, clipPath, mask, filters, patterns and markers are not supported, nor gradient `spreadMethod` reflect/repeat and radial focus (`fx`/`fy`). Group opacity is applied per shape, and gradients with more than 8 stops are reduced to 8.
