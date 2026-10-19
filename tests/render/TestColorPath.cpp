@@ -28,7 +28,7 @@ TEST(ColorRGBA8RoundTrip) {
         CHECK(RGBA8::FromHex(c.ToHex()) == c);
     }
     CHECK(Color::Hex("#ff8000").ToRGBA8() == (RGBA8{255, 128, 0, 255}));
-    CHECK(Color::RGB(1, 2, 3).PackRGBA() == 0xFF030201u);  // byte 0 = R
+    CHECK(Color::FromBytes(1, 2, 3).PackRGBA() == 0xFF030201u);  // byte 0 = R
 }
 
 TEST(ColorSpaceRoundTrips) {

@@ -46,16 +46,19 @@
 #include "ideX/ui/widgets/Tooltip.h"
 #include "ideX/ui/widgets/Window.h"
 
+#include "ideX/Integration.h"
 #include "ideX/ideX.h"
 
 #if defined(IDEX_PLATFORM_WIN32)
 #include "ideX/platform/win32/Win32Fonts.h"
 #include "ideX/platform/win32/Win32Platform.h"
+#include "ideX/impl/ideX_impl_win32.h"
 #endif
 
 #if defined(IDEX_BACKEND_DX11)
 #include "ideX/backends/dx11/DX11Backend.h"
 #include "ideX/backends/dx11/DX11SwapChain.h"
+#include "ideX/impl/ideX_impl_dx11.h"
 #endif
 
 #if defined(IDEX_PLATFORM_WIN32) && defined(IDEX_BACKEND_DX11)
@@ -65,9 +68,9 @@
 namespace ideX {
 using namespace literals;
 // Compile-time checks of the color API.
-static_assert(Color::Hex(0xFF8000u) == Color::RGB(255, 128, 0));
+static_assert(Color::Hex(0xFF8000u) == Color::FromBytes(255, 128, 0));
 static_assert("#ff8000"_hex == 0xFF8000_rgb);
-static_assert("#f80"_hex == Color::RGB(255, 136, 0));
-static_assert(0xFF800080_rgba == Color::RGBA(255, 128, 0, 128));
+static_assert("#f80"_hex == Color::FromBytes(255, 136, 0));
+static_assert(0xFF800080_rgba == Color::FromBytes(255, 128, 0, 128));
 static_assert(RGBA8::FromHex(0x11223344u).ToHex() == 0x11223344u);
 } // namespace ideX

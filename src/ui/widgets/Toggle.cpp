@@ -7,9 +7,9 @@
 namespace ideX::ui {
 namespace {
 constexpr float kTrackW = 40.0f;
-constexpr float kTrackH = 22.0f;
+constexpr float kToggleTrackH = 22.0f;
 constexpr float kInset = 3.0f;
-constexpr float kTextGap = 10.0f;
+constexpr float kToggleTextGap = 10.0f;
 } // namespace
 
 Toggle::Toggle(std::string t, bool on) : text(std::move(t)), on_(on) {
@@ -34,28 +34,28 @@ void Toggle::OnUpdate(float) {
 Vec2 Toggle::OnMeasure(Vec2) {
     const Theme& t = GetTheme();
     Vec2 ts = text.empty() ? Vec2{} : MeasureText(t.Font(), t.fontSize, text);
-    return {kTrackW + (text.empty() ? 0.0f : kTextGap + ts.x), std::max(kTrackH + 4.0f, ts.y)};
+    return {kTrackW + (text.empty() ? 0.0f : kToggleTextGap + ts.x), std::max(kToggleTrackH + 4.0f, ts.y)};
 }
 
 void Toggle::OnPaint(DrawList& dl) {
     Widget::OnPaint(dl);
     const Theme& t = GetTheme();
     Rect content = ContentRect();
-    Rect track{content.x, content.y + (content.h - kTrackH) * 0.5f, kTrackW, kTrackH};
+    Rect track{content.x, content.y + (content.h - kToggleTrackH) * 0.5f, kTrackW, kToggleTrackH};
     float alpha = state_.Alpha();
     if (alpha < 1.0f) dl.PushOpacity(alpha);
 
     float p = pos_.Value();
     float on = Saturate(p);
     float hover = state_.hover.Value();
-    CornerRadii pill(kTrackH * 0.5f);
+    CornerRadii pill(kToggleTrackH * 0.5f);
     Color trackColor = Color::Mix(t.track, t.accent, on);
     if (hover > 0.0f) trackColor = Color::Mix(trackColor, on > 0.5f ? t.accentHover : t.controlHover, hover * 0.6f);
     dl.FillRect(track, trackColor, pill);
     dl.Shadow(track, pill, {{0.0f, 1.0f}, 3.0f, 0.0f, Color::Black(0.25f * (1.0f - on)), true, true});
 
     // Knob: stretches towards the travel direction while pressed.
-    float knobH = kTrackH - kInset * 2.0f;
+    float knobH = kToggleTrackH - kInset * 2.0f;
     float knobW = knobH + 6.0f * stretch_.Value();
     float travel = kTrackW - kInset * 2.0f - knobW;
     Rect knob{track.x + kInset + travel * p, track.y + kInset, knobW, knobH};
@@ -64,7 +64,7 @@ void Toggle::OnPaint(DrawList& dl) {
     DrawFocusRing(dl, track, pill, t, state_.focus.Value());
 
     if (!text.empty()) {
-        Rect tr{track.Right() + kTextGap, content.y, std::max(0.0f, content.Right() - track.Right() - kTextGap), content.h};
+        Rect tr{track.Right() + kToggleTextGap, content.y, std::max(0.0f, content.Right() - track.Right() - kToggleTextGap), content.h};
         DrawTextIn(dl, t.Font(), t.fontSize, tr, text, IsEnabled() ? t.text : t.textDisabled);
     }
     if (alpha < 1.0f) dl.PopOpacity();

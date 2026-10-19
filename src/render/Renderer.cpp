@@ -76,7 +76,7 @@ u64 HashGradient(const GradientData& g) {
     return h;
 }
 
-bool SameGradient(const GradientData& a, const GradientData& b) {
+bool SameGradientStops(const GradientData& a, const GradientData& b) {
     if (a.stopCount != b.stopCount || a.interpolation != b.interpolation) return false;
     for (int i = 0; i < a.stopCount; ++i)
         if (a.stops[i].offset != b.stops[i].offset || !(a.stops[i].color == b.stops[i].color)) return false;
@@ -143,7 +143,7 @@ struct Renderer::Impl {
     int AcquireRow(const GradientData& g) {
         u64 h = HashGradient(g);
         auto it = hashToRow.find(h);
-        if (it != hashToRow.end() && SameGradient(rowData[size_t(it->second)], g)) {
+        if (it != hashToRow.end() && SameGradientStops(rowData[size_t(it->second)], g)) {
             int row = it->second;
             if (rowLastUsed[size_t(row)] != frame) ++rowsThisFrame;
             rowLastUsed[size_t(row)] = frame;

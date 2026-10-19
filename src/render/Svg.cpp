@@ -18,12 +18,15 @@
 // nanosvg is compiled into its own namespace (C++ linkage), so an application that embeds its own
 // copy of nanosvg does not collide with ours. The C headers it includes are already included above.
 #ifdef _MSC_VER
+// C4702 (unreachable code in nanosvg) is reported by the optimizer after the push/pop below has ended,
+// so it is disabled for the rest of this file.
+#pragma warning(disable : 4702)
 #pragma warning(push, 0)
 #endif
 #define NANOSVG_CPLUSPLUS
 #define NANOSVG_IMPLEMENTATION
 namespace ideX::nsvg {
-#include <nanosvg.h>
+#include "../../third_party/nanosvg/nanosvg.h"
 } // namespace ideX::nsvg
 #ifdef _MSC_VER
 #pragma warning(pop)

@@ -22,6 +22,9 @@
 #include "ideX/ui/Widget.h"
 #include "ideX/ui/Widgets.h"
 
+// ImGui-style frame API (CreateContext / NewFrame / Render / GetDrawData).
+#include "ideX/Integration.h"
+
 // The application helper (window + device + renderer) exists once the platform and
 // backend tracks are present.
 #if __has_include("ideX/app/Application.h")

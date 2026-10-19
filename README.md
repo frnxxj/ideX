@@ -23,10 +23,36 @@ backends without touching UI code.
 - **Two DX11 modes.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` on top of their frame (overlay). In embedded mode the D3D11 state is saved and restored.
 - **Low resource use.** Nothing is rendered while nothing changes. Animations run on vsync through a waitable swap chain.
 
-## Building
+## Adding ideX to your project
 
-Requirements: Windows 10/11, Visual Studio 2022 or Build Tools (MSVC 17.x), CMake ≥ 3.24, git.
-CMake downloads FreeType and earcut automatically through FetchContent.
+Requirements: Windows 10/11, a C++20 compiler (MSVC 17.x / Visual Studio 2022). All third-party code
+(FreeType, earcut, nanosvg) is vendored in `third_party/`, so nothing is downloaded or installed.
+
+### Option 1: copy the sources (like Dear ImGui)
+
+Copy the `ideX` folder into your project and add these files to your build (Visual Studio project,
+premake, Makefile, anything):
+
+| File | What it contains |
+|---|---|
+| `src/ideX.cpp` | core, DrawList, fonts, SVG, animation, UI widgets |
+| `src/ideX_freetype.c` | the FreeType subset ideX uses |
+| `src/ideX_win32.cpp` | Win32 platform layer + `ImplWin32_*` |
+| `src/ideX_dx11.cpp` | Direct3D 11 renderer + `ImplDX11_*` |
+| `src/ideX_app.cpp` | optional: `ideX::Application` (ready-made window + device) |
+
+Include directories: `ideX/include` and `ideX/third_party/freetype/include`. Language standard: C++20.
+No defines and no linker settings are needed: the system libraries are linked with `#pragma comment(lib, ...)`.
+`examples/dropin_dx11` is built exactly this way.
+
+### Option 2: CMake
+
+```cmake
+add_subdirectory(ideX)
+target_link_libraries(your_app PRIVATE ideX)
+```
+
+### Building the examples and tests
 
 ```bash
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -44,8 +70,7 @@ Examples after the build:
 
 - `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects, animations and SVG (`--tab 4` opens the SVG page).
 - `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG.
-
-To use ideX in your project, add it as a subdirectory (`add_subdirectory(ideX)`) and link your target against `ideX`.
+- `build/examples/dropin_dx11/Release/dropin_dx11.exe`: a plain Win32 + D3D11 app with ideX added through the ImGui-style backends.
 
 ## Quick start
 
@@ -211,32 +236,47 @@ ring->SetValue(0.7f);
 If you don't want to subclass, a callback is enough: `widget->onPaint = [](DrawList& dl, const Rect& r) { ... };`.
 A rectangle's look, like a Figma frame, is described with `BoxStyle` (`widget->style` or `DrawBox(dl, rect, style)`).
 
-## Embedding into an existing DX11 application (overlay)
+## Embedding into an existing application (ImGui-style backends)
+
+If your app or game already has a window and a D3D11 device, add ideX the same way you would add
+Dear ImGui. The full program is in [`examples/dropin_dx11/main.cpp`](examples/dropin_dx11/main.cpp).
 
 ```cpp
 #include <ideX/ideX.h>
-#include <ideX/backends/dx11/DX11Backend.h>
-#include <ideX/platform/win32/Win32Platform.h>
-#include <ideX/render/Renderer.h>
+#include <ideX/impl/ideX_impl_win32.h>
+#include <ideX/impl/ideX_impl_dx11.h>
 
-ideX::dx11::Backend backend(device, deviceContext);   // host state is preserved
-ideX::Renderer renderer(backend);
-ideX::ui::Context ui;
-ideX::win32::PlatformServices platform(hwnd);  // cursor, clipboard, time
-ui.SetPlatformServices(&platform);
+// Setup
+ideX::CreateContext();
+ideX::ImplWin32_Init(hwnd);
+ideX::ImplDX11_Init(device, deviceContext);
+ideX::GetRoot()->Add<ideX::ui::Button>("Hello");   // build the retained UI once
 
-// In the host's WndProc:
-if (ideX::win32::HandleMessage(ui, hwnd, msg, wp, lp) && msg == WM_SETCURSOR) return TRUE;
+// WndProc: let ideX see every message first
+if (ideX::ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam)) return true;
 
-// Every frame, after the host has drawn its scene:
-ui.SetViewport({widthDip, heightDip}, dpiScale);
-ui.Update(dt);
-backend.SetRenderTarget(backBufferRtv, widthPx, heightPx);
-const ideX::DrawList* lists[] = {&ui.BackgroundDrawList(), &ui.Render(), &ui.ForegroundDrawList()};
-renderer.Render(lists, widthPx, heightPx, dpiScale);   // no clear: draw on top
+// Every frame
+ideX::ImplDX11_NewFrame();
+ideX::ImplWin32_NewFrame();
+ideX::NewFrame();
+// ... optional immediate drawing: ideX::GetForegroundDrawList().FillRect(...);
+ideX::Render();
+// ... your own rendering ...
+ideX::ImplDX11_RenderDrawData(ideX::GetDrawData());   // into the bound render target, on top
+
+// Shutdown
+ideX::ImplDX11_Shutdown();
+ideX::ImplWin32_Shutdown();
+ideX::DestroyContext();
 ```
 
-In this mode background blur blurs the host's scene, so "glass" menus work on top of a game.
+- `ideX::GetIO().wantCaptureMouse` / `wantCaptureKeyboard` tell your app when the UI is using the input.
+- The host's D3D11 pipeline state is saved and restored around ideX rendering.
+- Background blur blurs the host's scene, so "glass" menus work on top of a game.
+- Images: `ideX::ImplDX11_CreateTexture(w, h, rgba)` or `ImplDX11_WrapTexture(srv, w, h)` for your own textures.
+
+For full control you can also use the lower-level pieces directly: `ideX::ui::Context`,
+`ideX::Renderer` and `ideX::dx11::Backend` (see `src/impl/` for how the backends combine them).
 
 ## Layout
 
@@ -248,9 +288,13 @@ include/ideX/
   ui/          Widget, Layout, Context, Theme, Style (BoxStyle), widgets/*
   backends/    dx11/  (Backend, SwapChain)
   platform/    win32/ (window, input, DPI, fonts)
+  impl/        ImGui-style backends: ideX_impl_win32.h, ideX_impl_dx11.h
   app/         Application: window + device + renderer + UI in one object
+  Integration.h  CreateContext / NewFrame / Render / GetDrawData / GetIO
 src/           implementation; HLSL shaders in src/backends/dx11/shaders
-examples/      demo, backend_test
+  ideX*.cpp, ideX_freetype.c   drop-in build files (one per module)
+third_party/   freetype (subset), earcut, nanosvg, with their licenses
+examples/      demo, backend_test, dropin_dx11
 tests/         render, anim (+ ui)
 ```
 

@@ -66,8 +66,8 @@ struct Vec2 {
 
     static constexpr float Dot(Vec2 a, Vec2 b) { return a.x * b.x + a.y * b.y; }
     static constexpr float Cross(Vec2 a, Vec2 b) { return a.x * b.y - a.y * b.x; }
-    static constexpr Vec2 Min(Vec2 a, Vec2 b) { return {std::min(a.x, b.x), std::min(a.y, b.y)}; }
-    static constexpr Vec2 Max(Vec2 a, Vec2 b) { return {std::max(a.x, b.x), std::max(a.y, b.y)}; }
+    static constexpr Vec2 Min(Vec2 a, Vec2 b) { return {(std::min)(a.x, b.x), (std::min)(a.y, b.y)}; }
+    static constexpr Vec2 Max(Vec2 a, Vec2 b) { return {(std::max)(a.x, b.x), (std::max)(a.y, b.y)}; }
     static float Distance(Vec2 a, Vec2 b) { return (a - b).Length(); }
     static Vec2 FromAngle(float radians, float length = 1.0f) {
         return {std::cos(radians) * length, std::sin(radians) * length};
@@ -123,7 +123,7 @@ struct CornerRadii {
     static constexpr CornerRadii Left(float r) { return {r, 0.0f, 0.0f, r}; }
     static constexpr CornerRadii Right(float r) { return {0.0f, r, r, 0.0f}; }
 
-    constexpr float Max() const { return std::max(std::max(topLeft, topRight), std::max(bottomRight, bottomLeft)); }
+    constexpr float Max() const { return (std::max)((std::max)(topLeft, topRight), (std::max)(bottomRight, bottomLeft)); }
     constexpr bool IsZero() const { return topLeft <= 0 && topRight <= 0 && bottomRight <= 0 && bottomLeft <= 0; }
     constexpr bool IsUniform() const {
         return topLeft == topRight && topLeft == bottomRight && topLeft == bottomLeft;
@@ -143,16 +143,16 @@ struct CornerRadii {
     // Clamp radii so they fit the given size (CSS rule: scale all radii uniformly when they overlap).
     CornerRadii Fitted(float width, float height) const {
         float f = 1.0f;
-        auto fit = [&](float sum, float len) { if (sum > len && sum > 0) f = std::min(f, len / sum); };
+        auto fit = [&](float sum, float len) { if (sum > len && sum > 0) f = (std::min)(f, len / sum); };
         fit(topLeft + topRight, width);
         fit(bottomLeft + bottomRight, width);
         fit(topLeft + bottomLeft, height);
         fit(topRight + bottomRight, height);
         CornerRadii r = *this * f;
-        r.topLeft = std::max(r.topLeft, 0.0f);
-        r.topRight = std::max(r.topRight, 0.0f);
-        r.bottomRight = std::max(r.bottomRight, 0.0f);
-        r.bottomLeft = std::max(r.bottomLeft, 0.0f);
+        r.topLeft = (std::max)(r.topLeft, 0.0f);
+        r.topRight = (std::max)(r.topRight, 0.0f);
+        r.bottomRight = (std::max)(r.bottomRight, 0.0f);
+        r.bottomLeft = (std::max)(r.bottomLeft, 0.0f);
         return r;
     }
 };
@@ -199,7 +199,7 @@ struct Rect {
     constexpr Rect Expanded(Vec2 a) const { return {x - a.x, y - a.y, w + 2 * a.x, h + 2 * a.y}; }
     constexpr Rect Inset(float a) const { return Expanded(-a); }
     constexpr Rect Inset(const EdgeInsets& e) const {
-        return {x + e.left, y + e.top, std::max(0.0f, w - e.left - e.right), std::max(0.0f, h - e.top - e.bottom)};
+        return {x + e.left, y + e.top, (std::max)(0.0f, w - e.left - e.right), (std::max)(0.0f, h - e.top - e.bottom)};
     }
     constexpr Rect Outset(const EdgeInsets& e) const {
         return {x - e.left, y - e.top, w + e.left + e.right, h + e.top + e.bottom};
@@ -207,7 +207,7 @@ struct Rect {
     constexpr Rect Intersect(const Rect& r) const {
         Vec2 mn = Vec2::Max(Min(), r.Min());
         Vec2 mx = Vec2::Min(Max(), r.Max());
-        return {mn.x, mn.y, std::max(0.0f, mx.x - mn.x), std::max(0.0f, mx.y - mn.y)};
+        return {mn.x, mn.y, (std::max)(0.0f, mx.x - mn.x), (std::max)(0.0f, mx.y - mn.y)};
     }
     constexpr Rect Union(const Rect& r) const {
         if (IsEmpty()) return r;

@@ -150,7 +150,7 @@ bool Window::OnMouseDown(const MouseEvent& e) {
     return true;  // the window surface swallows clicks so they never reach what is behind it
 }
 
-bool Window::OnMouseMove(const MouseEvent& e) {
+bool Window::OnMouseMove(const MouseEvent& /*e*/) {
     Context* ctx = GetContext();
     if (!ctx || drag_ == Drag::None || drag_ == Drag::Close) return false;
     Vec2 delta = ctx->MousePos() - dragStartMouse_;

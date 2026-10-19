@@ -95,19 +95,18 @@ struct Color {
 
     // --- Factories ---------------------------------------------------------
     // 8-bit channels.
-    static constexpr Color RGB(int r, int g, int b) { return RGBA(r, g, b, 255); }
-    static constexpr Color RGBA(int r, int g, int b, int a) {
+    static constexpr Color FromBytes(int r, int g, int b, int a = 255) {
         return {r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f};
     }
     // 0xRRGGBB, alpha = 1.
-    static constexpr Color Hex(u32 rrggbb) { return RGBA((rrggbb >> 16) & 0xFF, (rrggbb >> 8) & 0xFF, rrggbb & 0xFF, 255); }
+    static constexpr Color Hex(u32 rrggbb) { return FromBytes((rrggbb >> 16) & 0xFF, (rrggbb >> 8) & 0xFF, rrggbb & 0xFF, 255); }
     // 0xRRGGBBAA.
     static constexpr Color HexA(u32 rrggbbaa) {
-        return RGBA((rrggbbaa >> 24) & 0xFF, (rrggbbaa >> 16) & 0xFF, (rrggbbaa >> 8) & 0xFF, rrggbbaa & 0xFF);
+        return FromBytes((rrggbbaa >> 24) & 0xFF, (rrggbbaa >> 16) & 0xFF, (rrggbbaa >> 8) & 0xFF, rrggbbaa & 0xFF);
     }
     // 0xAARRGGBB (Windows / ImGui style).
     static constexpr Color ARGB(u32 aarrggbb) {
-        return RGBA((aarrggbb >> 16) & 0xFF, (aarrggbb >> 8) & 0xFF, aarrggbb & 0xFF, (aarrggbb >> 24) & 0xFF);
+        return FromBytes((aarrggbb >> 16) & 0xFF, (aarrggbb >> 8) & 0xFF, aarrggbb & 0xFF, (aarrggbb >> 24) & 0xFF);
     }
     // "#RGB", "#RGBA", "#RRGGBB", "#RRGGBBAA" (the '#' is optional). Invalid input yields magenta.
     static constexpr Color Hex(std::string_view text);
@@ -193,8 +192,8 @@ constexpr Color Color::Hex(std::string_view s) {
     }
     auto expand = [](u32 nibble) { return int(nibble * 17); };
     switch (s.size()) {
-    case 3: return RGBA(expand((v >> 8) & 0xF), expand((v >> 4) & 0xF), expand(v & 0xF), 255);
-    case 4: return RGBA(expand((v >> 12) & 0xF), expand((v >> 8) & 0xF), expand((v >> 4) & 0xF), expand(v & 0xF));
+    case 3: return FromBytes(expand((v >> 8) & 0xF), expand((v >> 4) & 0xF), expand(v & 0xF), 255);
+    case 4: return FromBytes(expand((v >> 12) & 0xF), expand((v >> 8) & 0xF), expand((v >> 4) & 0xF), expand(v & 0xF));
     case 6: return Hex(v);
     case 8: return HexA(v);
     default: return {1, 0, 1, 1};
