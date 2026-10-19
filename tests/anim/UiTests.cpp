@@ -709,6 +709,32 @@ TEST(Frame_SteadyStateAllocatesNothing) {
     if (after != before) std::printf("  %lld allocations in 20 frames\n", after - before);
 }
 
+TEST(SvgIcon_SizeTintAndColorAnimation) {
+    Fixture f;
+    f.root->layout.align = Align::Start;
+    auto img = SvgImage::FromMemory(
+        R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 16"><rect width="32" height="16" fill="currentColor"/></svg>)");
+    CHECK(img != nullptr);
+    if (!img) return;
+    auto* icon = f.root->Add<SvgIcon>(img, 20.0f);
+    auto* natural = f.root->Add<SvgIcon>(img);
+    f.Frame();
+    CHECK_NEAR(icon->Bounds().w, 40.0f, 1e-3f);  // width follows the 2:1 aspect ratio
+    CHECK_NEAR(icon->Bounds().h, 20.0f, 1e-3f);
+    CHECK_NEAR(natural->Bounds().w, 32.0f, 1e-3f);
+    CHECK(icon->CurrentColor().ToHex() == f.ctx.GetTheme().text.ToHex());
+    CHECK(img->CachedScaleCount() == 2);  // drawn at two scales, tessellated once each
+
+    // A new color animates instead of jumping.
+    const Color red(1.0f, 0.0f, 0.0f);
+    icon->color = red;
+    f.Frame();
+    CHECK(icon->CurrentColor().ToHex() != red.ToHex());
+    f.Settle();
+    CHECK(icon->CurrentColor().ToHex() == red.ToHex());
+    CHECK(img->CachedScaleCount() == 2);
+}
+
 int main() {
     Font::SetDefault(Font::LoadFromMemory({}));
     return RunAllTests();

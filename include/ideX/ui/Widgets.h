@@ -11,6 +11,7 @@
 #include "widgets/ProgressBar.h"
 #include "widgets/ScrollView.h"
 #include "widgets/Slider.h"
+#include "widgets/SvgIcon.h"
 #include "widgets/Tabs.h"
 #include "widgets/TextBox.h"
 #include "widgets/Toggle.h"
