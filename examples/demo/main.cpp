@@ -1,0 +1,78 @@
+// ideX showcase: widgets, raw DrawList drawing, effects and the animation engine.
+#include "Showcase.h"
+
+#include <algorithm>
+#include <cstdio>
+
+using namespace ideX;
+using namespace ideX::ui;
+
+int main() {
+    AppDesc desc;
+    desc.title = "ideX showcase";
+    desc.width = 1280;
+    desc.height = 820;
+    desc.minWidth = 720;
+    desc.minHeight = 480;
+    desc.clearColor = Theme::Dark().background;
+    Application app(desc);
+    if (!app.IsValid()) return 1;
+
+    Context& ctx = app.Context();
+    Widget* root = app.Root();
+    root->layout.padding = EdgeInsets(20.0f, 16.0f, 20.0f, 20.0f);
+    root->layout.gap = 14.0f;
+
+    // --- Header: title, live frame stats, theme and accent switches --------------------
+    auto* header = root->Add<Widget>();
+    header->layout.Row().Gap(12.0f);
+    header->layout.align = Align::Center;
+    header->Add<Label>("ideX", Label::Role::Title);
+    header->Add<Label>("retained UI · analytic springs · SDF rendering", Label::Role::Muted);
+    header->Add<Widget>()->layout.width = Length::Fill();  // spacer
+
+    auto* stats = header->Add<Label>("", Label::Role::Small);
+    stats->font = ctx.GetTheme().MonoFont();
+    stats->tooltip = "Rendered frames per second and the last frame time.\nAn idle window renders nothing.";
+
+    const std::vector<std::string> accents = {"Blue", "Violet", "Emerald", "Rose", "Amber"};
+    const Color accentColors[] = {Color::Hex(0x5B8CFFu), Colors::Violet, Colors::Emerald, Colors::Rose, Colors::Amber};
+    auto* accent = header->Add<ComboBox>(accents, 0);
+    accent->tooltip = "Accent color";
+    auto* dark = header->Add<Toggle>("Dark", true);
+    dark->tooltip = "Switch between the dark and light theme (colors cross-fade)";
+
+    auto applyTheme = [&ctx, dark, accent, accentColors] {
+        Color a = accentColors[std::max(0, accent->Selected())];
+        Theme t = dark->IsOn() ? Theme::Dark(a) : Theme::Light(a);
+        ctx.SetTheme(t);
+    };
+    dark->onChange = [applyTheme](bool) { applyTheme(); };
+    accent->onChange = [applyTheme](int) { applyTheme(); };
+
+    // --- Pages ---------------------------------------------------------------------------
+    auto* tabs = root->Add<Tabs>();
+    tabs->layout.height = Length::Fill();
+    demo::BuildWidgetsPage(tabs->AddTab("Widgets"), ctx);
+    demo::BuildDrawListPage(tabs->AddTab("DrawList"));
+    demo::BuildEffectsPage(tabs->AddTab("Effects"));
+    demo::BuildAnimationsPage(tabs->AddTab("Animations"));
+
+    // Background: the window clear color follows the theme through a full-screen fill.
+    Animated<Color> background(ctx.GetTheme().background);
+    app.onUpdate = [&](float) {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%5.0f fps  %5.2f ms", app.Fps(), app.DeltaTime() * 1000.0f);
+        stats->text = buf;
+        background.Set(ctx.GetTheme().background, Transition(ctx.GetTheme().duration, Easing::OutCubic()));
+    };
+    app.onDraw = [&](DrawList& bg, DrawList&) {
+        Vec2 size = ctx.ViewportSize();
+        bg.FillRect({0.0f, 0.0f, size.x, size.y}, background.Value());
+        // A soft accent glow in the corner gives the glass surfaces something to blur.
+        Color a = ctx.GetTheme().accent;
+        bg.FillRect({0.0f, 0.0f, size.x, size.y},
+                    Paint::Radial({size.x * 0.85f, -60.0f}, size.x * 0.55f, a.WithAlpha(0.16f), a.WithAlpha(0.0f)));
+    };
+    return app.Run();
+}
