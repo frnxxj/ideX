@@ -1,0 +1,174 @@
+#pragma once
+
+#include "ideX/core/Input.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <type_traits>
+
+struct HWND__;  // HWND without <windows.h>
+
+namespace ideX::win32 {
+
+// Same types as WPARAM / LPARAM / LRESULT, so Win32 values pass through without casts.
+using WParam = std::uintptr_t;
+using LParam = std::intptr_t;
+using LResult = std::intptr_t;
+
+// Opts the process into Per-Monitor DPI awareness v2. Call once before creating windows
+// (Window does it automatically). Harmless when a manifest already set it.
+void EnableDpiAwareness();
+// DIP -> device px scale of a window (GetDpiForWindow / 96).
+float DpiScale(HWND__* hwnd);
+// Monotonic time in seconds (QueryPerformanceCounter).
+double TimeSeconds();
+
+std::wstring Utf8ToWide(std::string_view text);
+std::string WideToUtf8(std::wstring_view text);
+
+// Virtual key (+ lParam for left/right modifiers) -> ideX::Key. Key::None when unmapped.
+Key TranslateKey(WParam vk, LParam lp);
+// Modifier state at the time of the message being processed.
+KeyMods CurrentMods();
+
+// ---------------------------------------------------------------------------
+// Input sink: the subset of ui::Context (PLAN.md 3.3) that Win32 input drives.
+// HandleMessage() works with any type providing these methods (see the template below), so the
+// platform layer does not depend on the UI library.
+// ---------------------------------------------------------------------------
+class IInputSink {
+public:
+    virtual ~IInputSink() = default;
+    virtual void SetViewport(Vec2 sizeDip, float pixelScale) = 0;
+    virtual void OnMouseMove(Vec2 pos) = 0;
+    virtual void OnMouseLeave() = 0;
+    virtual void OnMouseButton(MouseButton b, bool down, Vec2 pos, KeyMods mods, int clickCount) = 0;
+    virtual void OnMouseWheel(Vec2 delta, Vec2 pos) = 0;
+    virtual void OnKey(Key key, bool down, bool repeat, KeyMods mods) = 0;
+    virtual void OnTextInput(u32 codepoint) = 0;
+    virtual void OnFocusLost() = 0;
+};
+
+// Adapts any object with the Context methods (e.g. ui::Context) to IInputSink.
+template <class Ctx>
+class ContextInputSink final : public IInputSink {
+public:
+    explicit ContextInputSink(Ctx& ctx) : ctx_(ctx) {}
+    void SetViewport(Vec2 sizeDip, float pixelScale) override { ctx_.SetViewport(sizeDip, pixelScale); }
+    void OnMouseMove(Vec2 pos) override { ctx_.OnMouseMove(pos); }
+    void OnMouseLeave() override { ctx_.OnMouseLeave(); }
+    void OnMouseButton(MouseButton b, bool down, Vec2 pos, KeyMods mods, int clickCount) override {
+        ctx_.OnMouseButton(b, down, pos, mods, clickCount);
+    }
+    void OnMouseWheel(Vec2 delta, Vec2 pos) override { ctx_.OnMouseWheel(delta, pos); }
+    void OnKey(Key key, bool down, bool repeat, KeyMods mods) override { ctx_.OnKey(key, down, repeat, mods); }
+    void OnTextInput(u32 codepoint) override { ctx_.OnTextInput(codepoint); }
+    void OnFocusLost() override { ctx_.OnFocusLost(); }
+
+private:
+    Ctx& ctx_;
+};
+
+// Translates one window message into sink calls. Use it from your own WndProc when embedding ideX
+// into an existing window (overlay):
+//
+//     LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+//         if (ideX::win32::HandleMessage(uiContext, hwnd, msg, wp, lp)) {
+//             if (msg == WM_SETCURSOR) return TRUE;   // the UI cursor was applied
+//         }
+//         ...
+//     }
+//
+// Positions are converted to DIPs with the window's DPI. Mouse capture is taken while a button is
+// held, click counts (double / triple click) are computed here, UTF-16 surrogates are joined,
+// WM_SIZE / WM_DPICHANGED update the viewport. Returns true when the message was translated into
+// input (WM_SYSKEY* return false so DefWindowProc still handles Alt+F4 and the system menu).
+// WM_SETCURSOR over the client area applies the cursor last set through PlatformServices.
+bool HandleMessage(IInputSink& sink, HWND__* hwnd, unsigned msg, WParam wp, LParam lp);
+
+template <class Ctx>
+    requires(!std::is_base_of_v<IInputSink, Ctx>)
+bool HandleMessage(Ctx& ctx, HWND__* hwnd, unsigned msg, WParam wp, LParam lp) {
+    ContextInputSink<Ctx> sink(ctx);
+    return HandleMessage(static_cast<IInputSink&>(sink), hwnd, msg, wp, lp);
+}
+
+// Forgets the per-window input state kept by HandleMessage (done automatically on WM_NCDESTROY).
+void ResetInputState(HWND__* hwnd);
+
+// ---------------------------------------------------------------------------
+// IPlatformServices for Win32: cursors, UTF-8 clipboard, QPC time.
+// ---------------------------------------------------------------------------
+class PlatformServices final : public IPlatformServices {
+public:
+    explicit PlatformServices(HWND__* hwnd = nullptr) : hwnd_(hwnd) {}
+    void SetWindow(HWND__* hwnd) { hwnd_ = hwnd; }
+
+    void SetCursor(Cursor cursor) override;
+    std::string GetClipboardText() override;
+    void SetClipboardText(std::string_view text) override;
+    double TimeSeconds() override { return win32::TimeSeconds(); }
+
+private:
+    HWND__* hwnd_ = nullptr;
+};
+
+// ---------------------------------------------------------------------------
+// Window: a top-level window with DPI handling and live rendering during modal resize / move.
+// ---------------------------------------------------------------------------
+struct WindowDesc {
+    std::string title = "ideX";
+    Vec2 size{1280.0f, 800.0f};    // client size, DIPs
+    Vec2 minSize{320.0f, 200.0f};  // client size, DIPs
+    bool resizable = true;
+    bool darkTitleBar = true;
+    bool visible = true;           // show right away (otherwise call Show())
+    bool quitOnClose = true;       // PostQuitMessage when the window is destroyed
+};
+
+class Window : NonCopyable {
+public:
+    explicit Window(const WindowDesc& desc);
+    ~Window();
+
+    HWND__* Handle() const;
+    bool IsOpen() const;
+    bool IsMinimized() const;
+    int PixelWidth() const;   // client size, device px
+    int PixelHeight() const;
+    float DpiScale() const;
+    Vec2 SizeDip() const;
+
+    void Show();
+    void Close();
+    void SetTitle(std::string_view utf8);
+
+    // Input is translated with HandleMessage() and forwarded here (nullptr = none). Not owned.
+    void SetInputSink(IInputSink* sink);
+    // Convenience: route input to any Context-like object (kept alive by the caller).
+    template <class Ctx> void SetInputTarget(Ctx& ctx) {
+        ownedSink_ = std::make_unique<ContextInputSink<Ctx>>(ctx);
+        SetInputSink(ownedSink_.get());
+    }
+
+    // Client size (device px) or DPI changed. Not called while minimized.
+    std::function<void(int pixelWidth, int pixelHeight, float dpiScale)> onResize;
+    // Render now: WM_PAINT and, while the user drags the border or moves the window (Windows runs a
+    // modal loop then), after every WM_SIZE and on a ~60 Hz timer.
+    std::function<void()> onPaint;
+    // WM_CLOSE: return false to keep the window open.
+    std::function<bool()> onClose;
+    // Runs before the default handling of every message; return true to stop it (and set `result`).
+    std::function<bool(unsigned msg, WParam wp, LParam lp, LResult& result)> onMessage;
+
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+    std::unique_ptr<IInputSink> ownedSink_;
+};
+
+} // namespace ideX::win32

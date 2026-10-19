@@ -1,0 +1,715 @@
+// Headless tests of the UI toolkit: layout, input routing, focus, popups, widgets.
+// Built against the real DrawList / Font when track A is present, otherwise against
+// the stubs in tests/anim/stubs (IDEX_TEST_STUBS).
+#include "ideX/ideX.h"
+#include "TestRunner.h"
+
+#include <string>
+
+using namespace ideX;
+using namespace ideX::ui;
+
+#ifdef IDEX_TEST_STUB_DRAWLIST
+namespace ideX {
+extern int g_stubDrawCalls;
+int StubStackDepth();
+} // namespace ideX
+#endif
+
+namespace {
+
+struct FakePlatform final : IPlatformServices {
+    Cursor cursor = Cursor::Arrow;
+    std::string clipboard;
+    double time = 0.0;
+    void SetCursor(Cursor c) override { cursor = c; }
+    std::string GetClipboardText() override { return clipboard; }
+    void SetClipboardText(std::string_view t) override { clipboard = std::string(t); }
+    double TimeSeconds() override { return time; }
+};
+
+struct Fixture {
+    FakePlatform platform;
+    Context ctx;
+    Widget* root;
+
+    explicit Fixture(Vec2 size = {400.0f, 300.0f}) {
+        ctx.SetPlatformServices(&platform);
+        ctx.SetViewport(size, 1.0f);
+        root = ctx.Root();
+    }
+    void Frame(float dt = 1.0f / 60.0f) {
+        platform.time += dt;
+        ctx.Update(dt);
+        ctx.Render();
+    }
+    void Settle(float seconds = 2.0f) {
+        for (float t = 0.0f; t < seconds; t += 1.0f / 60.0f) Frame();
+    }
+    void Move(Vec2 p) { ctx.OnMouseMove(p); }
+    void Down(Vec2 p, int clicks = 1) {
+        ctx.OnMouseMove(p);
+        ctx.OnMouseButton(MouseButton::Left, true, p, {}, clicks);
+    }
+    void Up(Vec2 p) { ctx.OnMouseButton(MouseButton::Left, false, p, {}); }
+    void Click(Vec2 p, int clicks = 1) {
+        Down(p, clicks);
+        Up(p);
+    }
+    void Key(ideX::Key k, KeyMods mods = {}) {
+        ctx.OnKey(k, true, false, mods);
+        ctx.OnKey(k, false, false, mods);
+    }
+    void Type(std::string_view s) {
+        for (size_t i = 0; i < s.size();) ctx.OnTextInput(utf8::Decode(s, i));
+    }
+};
+
+KeyMods Ctrl() { KeyMods m; m.ctrl = true; return m; }
+KeyMods Shift() { KeyMods m; m.shift = true; return m; }
+
+// Records enter / leave / click order.
+class Probe : public Widget {
+public:
+    int enters = 0, leaves = 0, downs = 0;
+    void OnMouseEnter() override { ++enters; }
+    void OnMouseLeave() override { ++leaves; }
+    bool OnMouseDown(const MouseEvent& e) override {
+        ++downs;
+        return Widget::OnMouseDown(e);
+    }
+};
+
+// Width of one character of the test font (stub monospace font, or the TextBox fallback without a font).
+float GetCharWidthForTests(TextBox* tb) {
+    const Theme& t = tb->GetTheme();
+    const FontPtr& f = t.Font();
+    return f ? f->MeasureWidth("a", t.fontSize) : t.fontSize * 0.55f;
+}
+
+Widget* Box(Widget* parent, Length w, Length h) {
+    auto* b = parent->Add<Widget>();
+    b->layout.width = w;
+    b->layout.height = h;
+    return b;
+}
+
+} // namespace
+
+// ===========================================================================
+// Layout
+// ===========================================================================
+TEST(Layout_RowFillAndFixed) {
+    Fixture f;
+    f.root->layout.padding = EdgeInsets(10.0f);
+    auto* row = f.root->Add<Widget>();
+    row->layout.Row().Gap(10.0f);
+    row->layout.height = 40;
+    Widget* a = Box(row, 50, Length::Auto());
+    Widget* b = Box(row, Length::Fill(1), Length::Auto());
+    Widget* c = Box(row, Length::Fill(2), Length::Auto());
+    f.Frame();
+    CHECK_NEAR(row->Bounds().w, 380.0f, 1e-3f);
+    CHECK_NEAR(a->Bounds().x, 10.0f, 1e-3f);
+    CHECK_NEAR(a->Bounds().w, 50.0f, 1e-3f);
+    CHECK_NEAR(b->Bounds().x, 70.0f, 1e-3f);
+    CHECK_NEAR(b->Bounds().w, 310.0f / 3.0f, 1e-2f);
+    CHECK_NEAR(c->Bounds().w, 620.0f / 3.0f, 1e-2f);
+    CHECK_NEAR(c->Bounds().Right(), 390.0f, 1e-2f);
+    CHECK_NEAR(a->Bounds().h, 40.0f, 1e-3f);  // stretched on the cross axis
+
+    // Max width on a Fill item: frozen at the limit, the rest goes to the other one.
+    b->layout.maxWidth = 30.0f;
+    f.Frame();
+    CHECK_NEAR(b->Bounds().w, 30.0f, 1e-3f);
+    CHECK_NEAR(c->Bounds().w, 280.0f, 1e-2f);
+}
+
+TEST(Layout_JustifyAndAlign) {
+    Fixture f;
+    f.root->layout.padding = EdgeInsets(10.0f);
+    auto* row = f.root->Add<Widget>();
+    row->layout.Row();
+    row->layout.height = 60;
+    row->layout.justify = Justify::SpaceBetween;
+    row->layout.align = Align::Center;
+    Widget* a = Box(row, 20, 20);
+    Widget* b = Box(row, 20, 20);
+    Widget* c = Box(row, 20, 20);
+    c->layout.alignSelf = AlignSelf::End;
+    f.Frame();
+    CHECK_NEAR(a->Bounds().x, 10.0f, 1e-3f);
+    CHECK_NEAR(b->Bounds().x, 190.0f, 1e-3f);
+    CHECK_NEAR(c->Bounds().x, 370.0f, 1e-3f);
+    CHECK_NEAR(a->Bounds().y, row->Bounds().y + 20.0f, 1e-3f);
+    CHECK_NEAR(c->Bounds().y, row->Bounds().y + 40.0f, 1e-3f);
+
+    row->layout.justify = Justify::Center;
+    c->visible = false;  // hidden children take no space
+    f.Frame();
+    CHECK_NEAR(a->Bounds().x, 10.0f + 170.0f, 1e-3f);
+    CHECK_NEAR(b->Bounds().x, 10.0f + 190.0f, 1e-3f);
+
+    row->layout.justify = Justify::SpaceEvenly;
+    f.Frame();
+    CHECK_NEAR(a->Bounds().x, 10.0f + 340.0f / 3.0f, 1e-2f);
+}
+
+TEST(Layout_NestedAutoSizePercentMargins) {
+    Fixture f;
+    f.root->layout.padding = EdgeInsets(10.0f);
+    auto* panel = f.root->Add<Widget>();
+    panel->layout.padding = EdgeInsets(8.0f);
+    panel->layout.alignSelf = AlignSelf::Start;  // shrink-wrap instead of stretching
+    Widget* c1 = Box(panel, 100, 20);
+    c1->layout.margin = EdgeInsets(4.0f);
+    Widget* c2 = Box(panel, Length::Percent(50), 10);
+    f.Frame();
+    // Content width = max(100 + 8, 50% of 364) = 182; like CSS, the percentage then resolves
+    // against the final (shrink-wrapped) content box: 50% of 182.
+    CHECK_NEAR(panel->Bounds().w, 198.0f, 1e-3f);
+    CHECK_NEAR(panel->Bounds().h, 8.0f + 28.0f + 10.0f + 8.0f, 1e-3f);
+    CHECK_NEAR(c1->Bounds().x, panel->Bounds().x + 12.0f, 1e-3f);
+    CHECK_NEAR(c1->Bounds().y, panel->Bounds().y + 12.0f, 1e-3f);
+    CHECK_NEAR(c2->Bounds().w, 91.0f, 1e-3f);
+
+    // Row of columns: each column sizes to its content.
+    auto* row = f.root->Add<Widget>();
+    row->layout.Row().Gap(5.0f);
+    row->layout.alignSelf = AlignSelf::Start;
+    auto* col1 = row->Add<Widget>();
+    Box(col1, 30, 10);
+    Box(col1, 40, 10);
+    auto* col2 = row->Add<Widget>();
+    col2->layout.minWidth = 70.0f;
+    Box(col2, 20, 50);
+    f.Frame();
+    CHECK_NEAR(col1->Bounds().w, 40.0f, 1e-3f);
+    CHECK_NEAR(col2->Bounds().w, 70.0f, 1e-3f);
+    CHECK_NEAR(row->Bounds().w, 115.0f, 1e-3f);
+    CHECK_NEAR(row->Bounds().h, 50.0f, 1e-3f);
+    CHECK_NEAR(col1->Bounds().h, 50.0f, 1e-3f);  // stretched to the row height
+}
+
+TEST(Layout_StackAndFloating) {
+    Fixture f;
+    auto* stack = f.root->Add<Widget>();
+    stack->layout.mode = LayoutMode::Stack;
+    stack->layout.height = 100;
+    stack->layout.padding = EdgeInsets(10.0f);
+    Widget* full = stack->Add<Widget>();
+    Widget* centered = Box(stack, 20, 20);
+    centered->layout.alignSelf = AlignSelf::Center;
+    Widget* floating = Box(stack, 10, 10);
+    floating->layout.floating = true;
+    floating->layout.position = {5.0f, 7.0f};
+    f.Frame();
+    CHECK(full->Bounds() == Rect(10, 10, 380, 80));
+    CHECK(centered->Bounds() == Rect(190, 40, 20, 20));
+    CHECK(floating->Bounds() == Rect(15, 17, 10, 10));
+}
+
+// ===========================================================================
+// Input
+// ===========================================================================
+TEST(Input_ClickZOrderAndDisabled) {
+    Fixture f;
+    auto* stack = f.root->Add<Panel>();
+    stack->layout.mode = LayoutMode::Stack;
+    stack->layout.height = 100;
+    auto* b1 = stack->Add<Button>("A");
+    auto* b2 = stack->Add<Button>("B");  // on top of b1
+    int c1 = 0, c2 = 0;
+    b1->onClick = [&] { ++c1; };
+    b2->onClick = [&] { ++c2; };
+    f.Frame();
+    Vec2 p = b2->Bounds().Center();
+    f.Click(p);
+    CHECK(c2 == 1 && c1 == 0);
+
+    // Disabled widgets swallow hits (nothing behind them gets clicked) but do not fire.
+    b2->enabled = false;
+    f.Click(p);
+    CHECK(c2 == 1 && c1 == 0);
+    // Hidden widgets are skipped.
+    b2->visible = false;
+    f.Frame();
+    f.Click(p);
+    CHECK(c1 == 1);
+
+    // Press inside, release outside: no click; mouse moves while pressed keep the capture.
+    f.Down(p);
+    CHECK(b1->IsPressed());
+    f.Move({p.x, 250.0f});
+    f.Up({p.x, 250.0f});
+    CHECK(c1 == 1);
+    CHECK(!b1->IsPressed());
+
+    // A plain widget with onClick is clickable; labels are transparent to the mouse.
+    auto* card = f.root->Add<Widget>();
+    card->layout.height = 40;
+    auto* label = card->Add<Label>("text");
+    int cardClicks = 0;
+    card->onClick = [&] { ++cardClicks; };
+    f.Frame();
+    f.Click(label->Bounds().Center());
+    CHECK(cardClicks == 1);
+}
+
+TEST(Input_HoverChainEnterLeave) {
+    Fixture f;
+    auto* outer = f.root->Add<Probe>();
+    outer->layout.height = 100;
+    outer->layout.padding = EdgeInsets(20.0f);
+    auto* inner = outer->Add<Probe>();
+    inner->layout.height = 40;
+    f.Frame();
+    f.Move(inner->Bounds().Center());
+    CHECK(outer->enters == 1 && inner->enters == 1);
+    CHECK(outer->IsHovered() && inner->IsHovered());
+    f.Move({outer->Bounds().x + 5.0f, outer->Bounds().y + 5.0f});
+    CHECK(inner->leaves == 1 && outer->leaves == 0);
+    CHECK(outer->IsHovered() && !inner->IsHovered());
+    f.Move({200.0f, 280.0f});
+    CHECK(outer->leaves == 1);
+    f.Move(inner->Bounds().Center());
+    f.ctx.OnMouseLeave();
+    CHECK(!outer->IsHovered() && !inner->IsHovered());
+    CHECK(f.ctx.HoveredWidget() == nullptr);
+}
+
+TEST(Input_CaptureDragSlider) {
+    Fixture f;
+    auto* s = f.root->Add<Slider>(0.0f, 100.0f, 50.0f);
+    float changed = -1.0f;
+    s->onChange = [&](float v) { changed = v; };
+    f.Frame();
+    Rect r = s->Bounds();
+    f.Down({r.x + 12.0f, r.Center().y});
+    CHECK(s->Value() < 5.0f);
+    f.Move({1000.0f, 290.0f});  // far outside: still routed to the slider
+    CHECK_NEAR(s->Value(), 100.0f, 1e-4f);
+    CHECK_NEAR(changed, 100.0f, 1e-4f);
+    f.Up({1000.0f, 290.0f});
+    f.Move({r.x + 20.0f, r.Center().y});
+    CHECK_NEAR(s->Value(), 100.0f, 1e-4f);  // released: moves no longer drag
+    // Keyboard.
+    f.Key(Key::Home);
+    CHECK_NEAR(s->Value(), 0.0f, 1e-4f);
+    s->step = 10.0f;
+    f.Key(Key::Right);
+    CHECK_NEAR(s->Value(), 10.0f, 1e-4f);
+}
+
+TEST(Focus_TabNavigation) {
+    Fixture f;
+    auto* b1 = f.root->Add<Button>("1");
+    auto* b2 = f.root->Add<Button>("2");
+    b2->enabled = false;
+    auto* b3 = f.root->Add<Button>("3");
+    b3->visible = false;
+    auto* b4 = f.root->Add<Button>("4");
+    auto* tb = f.root->Add<TextBox>("abc");
+    int clicks = 0;
+    b1->onClick = [&] { ++clicks; };
+    f.Frame();
+    f.Key(Key::Tab);
+    CHECK(f.ctx.Focused() == b1);
+    CHECK(b1->IsFocusVisible());
+    f.Key(Key::Tab);
+    CHECK(f.ctx.Focused() == b4);
+    f.Key(Key::Tab);
+    CHECK(f.ctx.Focused() == tb);
+    CHECK(tb->SelectedText() == "abc");  // tabbing into a field selects it
+    f.Key(Key::Tab);
+    CHECK(f.ctx.Focused() == b1);
+    f.Key(Key::Tab, Shift());
+    CHECK(f.ctx.Focused() == tb);
+    f.Key(Key::Tab, Shift());
+    f.Key(Key::Tab, Shift());
+    CHECK(f.ctx.Focused() == b1);
+    f.Key(Key::Enter);
+    CHECK(clicks == 1);
+    // Mouse focus is not "visible"; clicking empty space clears focus.
+    f.Click(b4->Bounds().Center());
+    CHECK(f.ctx.Focused() == b4 && !b4->IsFocusVisible());
+    f.Click({390.0f, 290.0f});
+    CHECK(f.ctx.Focused() == nullptr);
+}
+
+TEST(Tree_DeferredRemoval) {
+    Fixture f;
+    auto* list = f.root->Add<Widget>();
+    Button* self = list->Add<Button>("remove me");
+    auto* other = list->Add<Button>("clear all");
+    for (int i = 0; i < 3; ++i) list->Add<Label>("x");
+    self->onClick = [self] { self->Remove(); };
+    other->onClick = [list] { list->ClearChildren(); };
+    f.Frame();
+    f.Key(Key::Tab);
+    CHECK(f.ctx.Focused() == self);
+    f.Click(self->Bounds().Center());
+    CHECK(list->ChildCount() == 4);
+    CHECK(f.ctx.Focused() == nullptr);
+    f.Frame();
+    f.Click(other->Bounds().Center());
+    CHECK(list->ChildCount() == 0);
+    CHECK(f.ctx.HoveredWidget() != other);
+    f.Frame();
+    f.Move({10.0f, 10.0f});
+    f.Frame();
+}
+
+TEST(Popup_ComboBox) {
+    Fixture f;
+    auto* combo = f.root->Add<ComboBox>(std::vector<std::string>{"One", "Two", "Three"});
+    combo->layout.alignSelf = AlignSelf::Start;
+    int changed = -1;
+    combo->onChange = [&](int i) { changed = i; };
+    f.Frame();
+    f.Click(combo->Bounds().Center());
+    CHECK(combo->IsOpen());
+    CHECK(f.ctx.Focused() == combo);
+    f.Settle(1.0f);
+    f.Key(Key::Down);
+    f.Key(Key::Enter);
+    CHECK(combo->Selected() == 1 && changed == 1);
+    CHECK(!combo->IsOpen());
+
+    // Outside click closes; a click on the combo itself toggles.
+    f.Click(combo->Bounds().Center());
+    CHECK(combo->IsOpen());
+    f.Click(combo->Bounds().Center());
+    CHECK(!combo->IsOpen());
+    f.Click(combo->Bounds().Center());
+    f.Settle(1.0f);
+    f.Click({390.0f, 290.0f});
+    CHECK(!combo->IsOpen());
+    f.Key(Key::Escape);
+
+    // Pick with the mouse: find the third row in the popup.
+    f.Click(combo->Bounds().Center());
+    f.Settle(1.0f);
+    Popup* popup = nullptr;
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* p = dynamic_cast<Popup*>(c.get())) popup = p;
+    CHECK(popup && popup->IsOpen());
+    if (popup) {
+        auto* sv = dynamic_cast<ScrollView*>(popup->Child(0));
+        CHECK(sv != nullptr);
+        if (sv) {
+            Widget* row = nullptr;
+            int k = 0;
+            for (auto& c : sv->Content()->Children())
+                if (!c->IsRemoved() && k++ == 2) row = c.get();
+            CHECK(row != nullptr);
+            if (row) {
+                CHECK(popup->Bounds().y >= combo->Bounds().Bottom());  // opens below
+                f.Click(row->ScreenBounds().Center());
+                CHECK(combo->Selected() == 2);
+                CHECK(!combo->IsOpen());
+            }
+        }
+    }
+    // Escape closes an open popup; removing the owner while open is safe.
+    f.Click(combo->Bounds().Center());
+    f.Key(Key::Escape);
+    CHECK(!combo->IsOpen());
+    f.Click(combo->Bounds().Center());
+    combo->Remove();
+    f.Settle(0.5f);
+    for (auto& c : f.ctx.Overlay()->Children()) CHECK(dynamic_cast<Popup*>(c.get()) == nullptr || c->IsRemoved());
+}
+
+TEST(TextBox_Editing) {
+    Fixture f;
+    auto* tb = f.root->Add<TextBox>();
+    std::string last;
+    tb->onChange = [&](const std::string& s) { last = s; };
+    f.Frame();
+    f.Click(tb->Bounds().Center());
+    CHECK(tb->IsFocused());
+    f.Type("hello world");
+    CHECK(tb->Text() == "hello world" && last == "hello world");
+    CHECK(tb->Caret() == 11);
+    f.Key(Key::Left, Ctrl());
+    CHECK(tb->Caret() == 6);
+    KeyMods shift = Shift();
+    f.Key(Key::End, shift);
+    CHECK(tb->SelectedText() == "world");
+    f.Key(Key::C, Ctrl());
+    CHECK(f.platform.clipboard == "world");
+    f.Key(Key::Backspace);
+    CHECK(tb->Text() == "hello ");
+    f.Key(Key::V, Ctrl());
+    CHECK(tb->Text() == "hello world");
+    f.Key(Key::Home);
+    for (int i = 0; i < 5; ++i) f.Key(Key::Right, shift);
+    CHECK(tb->SelectedText() == "hello");
+    f.Type("J");
+    CHECK(tb->Text() == "J world");
+    f.Key(Key::Backspace, Ctrl());
+    CHECK(tb->Text() == " world");
+    f.Key(Key::A, Ctrl());
+    f.Key(Key::X, Ctrl());
+    CHECK(tb->Text().empty() && f.platform.clipboard == " world");
+    // UTF-8: one code point, two bytes.
+    f.Type("\xD0\x96");
+    CHECK(tb->Text().size() == 2 && tb->Caret() == 2);
+    f.Key(Key::Backspace);
+    CHECK(tb->Text().empty());
+    // Length limit (code points).
+    tb->maxLength = 3;
+    f.Type("abcdef");
+    CHECK(tb->Text() == "abc");
+    // Mouse: click places the caret, double click selects a word.
+    tb->maxLength = 0;
+    tb->SetText("one two three");
+    f.Settle(0.5f);
+    float charW = GetCharWidthForTests(tb);
+    Rect area = tb->ContentRect();
+    f.Click({area.x + charW * 5.0f + 1.0f, area.Center().y});
+    CHECK(tb->Caret() == 5);
+    f.Click({area.x + charW * 5.0f + 1.0f, area.Center().y}, 2);
+    CHECK(tb->SelectedText() == "two");
+    int submitted = 0;
+    tb->onSubmit = [&](const std::string&) { ++submitted; };
+    f.Key(Key::Enter);
+    CHECK(submitted == 1);
+}
+
+TEST(ScrollView_WheelClampAndClip) {
+    Fixture f;
+    auto* above = f.root->Add<Button>("above");
+    auto* sv = f.root->Add<ScrollView>();
+    sv->layout.height = 100;
+    std::vector<Widget*> items;
+    for (int i = 0; i < 20; ++i) {
+        auto* b = sv->Add<Button>("item " + std::to_string(i));
+        b->layout.height = 30;
+        items.push_back(b);
+    }
+    f.Frame();
+    CHECK(items[0]->Parent() == sv->Content());
+    CHECK_NEAR(sv->MaxScroll().y, 20 * 30 + 19 * 8 - 100.0f, 1e-3f);
+    float top0 = items[0]->Bounds().y;
+    f.ctx.OnMouseWheel({0.0f, -1.0f}, sv->Bounds().Center());
+    f.Settle(1.5f);
+    CHECK_NEAR(sv->ScrollOffset().y, sv->wheelStep, 0.05f);
+    CHECK_NEAR(items[0]->Bounds().y, top0 - sv->wheelStep, 0.3f);
+    for (int i = 0; i < 40; ++i) f.ctx.OnMouseWheel({0.0f, -1.0f}, sv->Bounds().Center());
+    f.Settle(1.5f);
+    CHECK_NEAR(sv->ScrollOffset().y, sv->MaxScroll().y, 0.05f);
+    // Items scrolled above the viewport overlap the "above" button but are clipped away.
+    CHECK(f.ctx.HitTest(above->Bounds().Center()) == above);
+    // Keyboard focus inside scrolls the item into view.
+    sv->ScrollTo({0.0f, 0.0f}, false);
+    f.Frame();
+    f.ctx.SetFocus(items[15], true);
+    f.Settle(1.5f);
+    Rect vis = sv->ContentRect();
+    CHECK(items[15]->Bounds().y >= vis.y - 0.5f && items[15]->Bounds().Bottom() <= vis.Bottom() + 0.5f);
+}
+
+TEST(Widgets_TogglesTabsWindows) {
+    Fixture f({600.0f, 400.0f});
+    auto* cb = f.root->Add<Checkbox>("check");
+    auto* tg = f.root->Add<Toggle>("toggle");
+    int cbChanges = 0;
+    bool tgOn = false;
+    cb->onChange = [&](bool) { ++cbChanges; };
+    tg->onChange = [&](bool on) { tgOn = on; };
+    auto* tabs = f.root->Add<Tabs>();
+    Widget* p0 = tabs->AddTab("One");
+    Widget* p1 = tabs->AddTab("Two");
+    Widget* p2 = tabs->AddTab("Three");
+    p0->Add<Label>("page 0");
+    p1->Add<Label>("page 1");
+    p2->Add<Label>("page 2");
+    f.Settle(0.5f);
+    f.Click(cb->Bounds().Center());
+    CHECK(cb->IsChecked() && cbChanges == 1);
+    f.Key(Key::Space);
+    CHECK(!cb->IsChecked() && cbChanges == 2);
+    f.Click(tg->Bounds().Center());
+    CHECK(tg->IsOn() && tgOn);
+
+    CHECK(tabs->Selected() == 0 && p0->visible && !p1->visible);
+    // Header buttons are the children of the tabs' first internal child.
+    Widget* header = tabs->Child(0);
+    f.Click(header->Child(2)->Bounds().Center());
+    CHECK(tabs->Selected() == 2);
+    f.Settle(1.0f);
+    CHECK(!p0->visible && p2->visible);
+    CHECK(f.ctx.Focused() == header);
+    f.Key(Key::Left);
+    CHECK(tabs->Selected() == 1);
+
+    // Windows: z-order on click, drag by the title bar, close button.
+    auto* w1 = f.root->Add<Window>("W1", Vec2{20.0f, 20.0f}, Vec2{200.0f, 150.0f});
+    auto* w2 = f.root->Add<Window>("W2", Vec2{60.0f, 60.0f}, Vec2{200.0f, 150.0f});
+    bool closed = false;
+    w1->onClose = [&] { closed = true; };
+    f.Settle(1.0f);
+    CHECK(w2->IsFrontmost() && !w1->IsFrontmost());
+    f.Click({30.0f, 30.0f});
+    CHECK(w1->IsFrontmost());
+    f.Down({30.0f, 30.0f});
+    f.Move({130.0f, 80.0f});
+    f.Up({130.0f, 80.0f});
+    CHECK(w1->layout.position == Vec2(120.0f, 70.0f));
+    f.Settle(0.5f);
+    Rect title = w1->Bounds();
+    Vec2 closeBtn{title.Right() - Window::kTitleHeight * 0.5f - 2.0f, title.y + Window::kTitleHeight * 0.5f};
+    f.Click(closeBtn);
+    CHECK(!w1->IsOpen());
+    f.Settle(1.0f);
+    CHECK(closed && !w1->visible);
+}
+
+TEST(Redraw_IdleAndContinuous) {
+    Fixture f;
+    auto* b = f.root->Add<Button>("idle");
+    b->tooltip = "tip";
+    f.Settle(3.0f);
+    CHECK(!f.ctx.NeedsRedraw());
+    f.Move(b->Bounds().Center());
+    CHECK(f.ctx.NeedsRedraw());
+    f.Settle(0.3f);
+    // Tooltip pending: a timed wake-up, not a busy loop.
+    CHECK(f.ctx.TimeUntilNextRedraw() > 0.0);
+    f.Settle(1.5f);
+    Widget* tip = nullptr;
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* t = dynamic_cast<Tooltip*>(c.get())) tip = t;
+    CHECK(tip && tip->visible && static_cast<Tooltip*>(tip)->Text() == "tip");
+    CHECK(!f.ctx.NeedsRedraw());
+    f.Move({390.0f, 290.0f});
+    f.Settle(1.0f);
+    CHECK(tip && !tip->visible);
+    CHECK(!f.ctx.NeedsRedraw());
+
+    // A spinner keeps frames coming only while it is visible.
+    auto* sp = f.root->Add<Spinner>();
+    f.Settle(0.5f);
+    CHECK(f.ctx.NeedsRedraw());
+    sp->visible = false;
+    f.Frame();
+    f.Frame();
+    CHECK(!f.ctx.NeedsRedraw());
+
+    // Theme switch animates colors.
+    f.root->Add<Label>("themed");
+    f.Settle(0.5f);
+    f.ctx.SetTheme(Theme::Light());
+    f.Frame();
+    CHECK(f.ctx.NeedsRedraw());
+    f.Settle(1.0f);
+    CHECK(!f.ctx.NeedsRedraw());
+}
+
+TEST(Tooltip_SuppressedAfterClick) {
+    Fixture f;
+    auto* b = f.root->Add<Button>("click");
+    b->tooltip = "tip";
+    f.Settle(0.5f);
+    // Move and click within the same frame: the click must keep the tooltip away.
+    f.Click(b->Bounds().Center());
+    f.Settle(1.5f);
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* t = dynamic_cast<Tooltip*>(c.get())) CHECK(!t->IsShown() && !t->visible);
+    // Leaving and coming back shows it again.
+    f.Move({390.0f, 290.0f});
+    f.Frame();
+    f.Move(b->Bounds().Center());
+    f.Settle(1.5f);
+    bool shown = false;
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* t = dynamic_cast<Tooltip*>(c.get())) shown = t->IsShown();
+    CHECK(shown);
+}
+
+TEST(Tooltip_ComboInsideTabsScroll) {
+    Fixture f({800.0f, 600.0f});
+    auto* tabs = f.root->Add<Tabs>();
+    tabs->layout.height = Length::Fill();
+    Widget* page = tabs->AddTab("A");
+    auto* sv = page->Add<ScrollView>();
+    sv->layout.height = Length::Fill();
+    auto* card = sv->Add<Panel>(Panel::Variant::Card);
+    auto* combo = card->Add<ComboBox>(std::vector<std::string>{"x", "y"});
+    combo->tooltip = "tip";
+    f.Settle(1.0f);
+    Vec2 p = combo->Bounds().Center();
+    f.Move(p);
+    f.Frame();
+    f.Frame();
+    f.Down(p);
+    f.Frame();
+    f.Up(p);
+    f.ctx.OnMouseLeave();  // what Win32 sends after ReleaseCapture
+    f.Frame();
+    f.Move(p);
+    f.Settle(1.5f);
+    CHECK(combo->IsOpen());
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* t = dynamic_cast<Tooltip*>(c.get())) {
+            CHECK(!t->IsShown());
+            if (t->IsShown()) std::printf("  tooltip shown: %s\n", t->Text().c_str());
+        }
+}
+
+// Builds one of everything.
+static void BuildGallery(Widget* root) {
+    auto* tabs = root->Add<Tabs>();
+    Widget* page = tabs->AddTab("Widgets");
+    tabs->AddTab("Other");
+    auto* row = page->Add<Panel>(Panel::Variant::Card);
+    row->layout.Row();
+    row->Add<Button>("Primary", ButtonVariant::Primary);
+    row->Add<Button>("Secondary");
+    row->Add<Button>("Ghost", ButtonVariant::Ghost);
+    page->Add<Checkbox>("Check", true);
+    page->Add<Toggle>("Toggle", true);
+    page->Add<Slider>(0.0f, 1.0f, 0.3f);
+    page->Add<ProgressBar>(0.6f);
+    page->Add<TextBox>("text", "placeholder");
+    page->Add<ComboBox>(std::vector<std::string>{"a", "b"});
+    page->Add<Separator>();
+    auto* sv = page->Add<ScrollView>();
+    sv->layout.height = 80;
+    for (int i = 0; i < 10; ++i) sv->Add<Label>("row");
+    auto* glass = page->Add<Panel>(Panel::Variant::Glass);
+    glass->Add<Label>("glass", Label::Role::Title);
+    root->Add<Window>("Window", Vec2{200.0f, 40.0f}, Vec2{180.0f, 120.0f})->Add<Label>("inside");
+}
+
+TEST(Render_FullTreeIsBalanced) {
+    Fixture f({800.0f, 600.0f});
+    BuildGallery(f.root);
+    f.Settle(1.0f);
+#ifdef IDEX_TEST_STUB_DRAWLIST
+    g_stubDrawCalls = 0;
+    f.ctx.Render();
+    CHECK(g_stubDrawCalls > 30);
+    CHECK(StubStackDepth() == 0);  // every Push has its Pop
+#endif
+    CHECK(!f.ctx.NeedsRedraw());
+}
+
+TEST(Frame_SteadyStateAllocatesNothing) {
+    Fixture f({800.0f, 600.0f});
+    BuildGallery(f.root);
+    f.Move({300.0f, 200.0f});
+    f.Settle(2.0f);
+    long long before = g_allocations.load();
+    for (int i = 0; i < 20; ++i) f.Frame();
+    long long after = g_allocations.load();
+    CHECK(after == before);
+    if (after != before) std::printf("  %lld allocations in 20 frames\n", after - before);
+}
+
+int main() {
+    Font::SetDefault(Font::LoadFromMemory({}));
+    return RunAllTests();
+}
