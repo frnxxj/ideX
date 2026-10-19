@@ -16,6 +16,8 @@ class ScrollView;
 // ---------------------------------------------------------------------------
 class ComboBox : public Widget {
 public:
+    IDEX_WIDGET_TYPE(ComboBox, Widget)
+
     explicit ComboBox(std::vector<std::string> items = {}, int selected = 0);
     ~ComboBox() override;
 

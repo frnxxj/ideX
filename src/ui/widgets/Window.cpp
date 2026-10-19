@@ -42,7 +42,7 @@ bool Window::IsFrontmost() const {
     Widget* p = Parent();
     if (!p) return true;
     for (size_t i = p->ChildCount(); i-- > 0;) {
-        auto* w = dynamic_cast<Window*>(p->Child(i));
+        auto* w = WidgetCast<Window>(p->Child(i));
         if (w && w->visible && w->open_ && !w->IsRemoved()) return w == this;
     }
     return false;

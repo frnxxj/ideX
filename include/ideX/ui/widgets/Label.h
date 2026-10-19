@@ -11,6 +11,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class Label : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Label, Widget)
+
     enum class Role : u8 { Body, Muted, Small, Large, Title };
 
     explicit Label(std::string text = {}, Role role = Role::Body);

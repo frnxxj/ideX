@@ -15,6 +15,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class Window : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Window, Widget)
+
     explicit Window(std::string title = {}, Vec2 position = {40.0f, 40.0f}, Vec2 size = {320.0f, 240.0f});
 
     std::string title;

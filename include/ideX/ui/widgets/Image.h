@@ -12,6 +12,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class Image : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Image, Widget)
+
     enum class Fit : u8 {
         Stretch,  // fill the box, ignore aspect ratio
         Contain,  // whole image visible, letterboxed
@@ -36,6 +38,8 @@ public:
 // ---------------------------------------------------------------------------
 class Separator : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Separator, Widget)
+
     explicit Separator(bool vertical = false);
 
     bool vertical;

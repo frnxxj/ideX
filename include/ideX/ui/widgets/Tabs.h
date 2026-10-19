@@ -18,6 +18,8 @@ class TabHeader;
 // ---------------------------------------------------------------------------
 class Tabs : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Tabs, Widget)
+
     Tabs();
 
     // Adds a tab and returns its page (a Column container that fills the page area).

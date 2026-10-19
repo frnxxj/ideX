@@ -21,6 +21,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class SvgIcon : public Widget {
 public:
+    IDEX_WIDGET_TYPE(SvgIcon, Widget)
+
     explicit SvgIcon(SvgImagePtr image = nullptr, float size = 0.0f);
 
     SvgImagePtr image;

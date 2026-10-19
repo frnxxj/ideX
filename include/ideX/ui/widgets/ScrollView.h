@@ -13,6 +13,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class ScrollView : public Widget {
 public:
+    IDEX_WIDGET_TYPE(ScrollView, Widget)
+
     ScrollView();
 
     Widget* Content() { return content_; }
