@@ -55,6 +55,10 @@ public:
     // into FrameIO::needsRedraw already; standalone hosts that render on demand should check it.
     bool WantsRedraw() const;
 
+    // Device loss: drops the GPU textures (font atlas, gradient LUT). The next Render() creates them again
+    // and uploads their full contents. Call it together with the backend's own invalidation.
+    void InvalidateDeviceObjects();
+
     // Gradient row as stored in the LUT (256 RGBA8 texels, straight alpha). Exposed for tests / tools.
     static void RasterizeGradient(const GradientData& gradient, u32 out[256]);
 

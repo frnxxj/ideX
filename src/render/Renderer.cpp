@@ -292,6 +292,11 @@ ITexture* Renderer::GradientLut() const { return impl_->lut.get(); }
 const Renderer::Stats& Renderer::LastStats() const { return impl_->stats; }
 bool Renderer::WantsRedraw() const { return impl_->wantsRedraw; }
 
+void Renderer::InvalidateDeviceObjects() {
+    impl_->atlas.reset();
+    impl_->lut.reset();
+}
+
 void Renderer::Render(const DrawList& list, int targetWidth, int targetHeight, float pixelScale,
                       std::optional<Color> clear) {
     const DrawList* lists[1] = {&list};
