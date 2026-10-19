@@ -111,9 +111,9 @@ TexturePtr ImplDX11_CreateTexture(int width, int height, const void* rgbaPixels)
     return state->backend->CreateTexture(desc, rgbaPixels, u32(width) * 4u);
 }
 
-TexturePtr ImplDX11_WrapTexture(ID3D11ShaderResourceView* srv, int width, int height) {
+TexturePtr ImplDX11_WrapTexture(ID3D11ShaderResourceView* srv, int width, int height, bool premultiplied) {
     auto& state = State();
-    return state ? state->backend->WrapTexture(srv, width, height) : nullptr;
+    return state ? state->backend->WrapTexture(srv, width, height, TextureFormat::RGBA8, premultiplied) : nullptr;
 }
 
 dx11::Backend* ImplDX11_GetBackend() { return State() ? State()->backend.get() : nullptr; }

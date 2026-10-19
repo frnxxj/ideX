@@ -42,6 +42,8 @@ struct BackendOptions {
 //     renderer.Render(lists, width, height, dpiScale, std::nullopt);  // no clear: draw on top
 //
 // Textures returned by CreateTexture() expose their ID3D11ShaderResourceView* as NativeHandle().
+// Their pixels are given with straight alpha; RGBA8 textures are stored premultiplied, and non-dynamic
+// RGBA8 textures (images) get a full mip chain.
 //
 // Device loss (TDR, driver update, GPU switch): once a D3D call reports DXGI_ERROR_DEVICE_REMOVED /
 // DXGI_ERROR_DEVICE_RESET, IsDeviceLost() turns true and Execute() draws nothing. Recover with
@@ -89,9 +91,12 @@ public:
 
     // Wraps an existing shader resource view (a host texture) so DrawList::Image can draw it.
     // The view is AddRef'd until the texture is destroyed or the backend's device objects are invalidated
-    // (after a device loss the texture draws nothing: wrap the host's new view). Contents must be straight alpha.
+    // (after a device loss the texture draws nothing: wrap the host's new view).
+    // `premultiplied`: the view holds premultiplied alpha (recommended: filtering is then correct at
+    // transparent edges). Straight-alpha views are premultiplied after filtering, which can leave dark
+    // fringes where transparent texels are black. The view's own mip levels are used.
     TexturePtr WrapTexture(ID3D11ShaderResourceView* srv, int width, int height,
-                           TextureFormat format = TextureFormat::RGBA8);
+                           TextureFormat format = TextureFormat::RGBA8, bool premultiplied = false);
 
     struct Stats {
         u32 drawCalls = 0;   // every Draw/DrawIndexed issued, including blur and composite passes

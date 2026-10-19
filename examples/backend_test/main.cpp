@@ -157,6 +157,8 @@ public:
     Transform2D xf;
     const LabelAtlas* atlas = nullptr;
     ITexture* imageTexture = nullptr;
+    ITexture* iconTexture = nullptr;
+    ITexture* dotTexture = nullptr;
 
     void Reset(float pixelScale) {
         vertices.clear();
@@ -445,7 +447,7 @@ std::vector<std::pair<std::string, float>> AllLabels() {
         {"Ellipse, Arc (round / butt / square caps, negative sweep, ring, hairline), Line caps", 13.0f},
         {"Gradients: linear, radial, angular, diamond, mesh (vertex colors), gradient stroke", 13.0f},
         {"Shadows: drop, knockout on / off, inner, spread  |  calibration: shadow s=10 vs layer blur r=20", 13.0f},
-        {"Glyph (R8 atlas), Image (straight alpha), Noise mono / color", 13.0f},
+        {"Glyph (R8 atlas), Image (premultiplied, mipmapped), Noise mono / color", 13.0f},
         {"Backdrop blur (animated radius) + layers: blend modes, opacity, layer blur", 13.0f},
         {"ideX: Привет, мир! 0123", 28.0f},
         {"Gradient text from the LUT", 22.0f},
@@ -623,11 +625,20 @@ void BuildScene(Scene& s, float time, Vec2 mouse, Vec2 viewDip) {
         s.PushLayer(blur, h.Expanded(40));
         s.FillRect(h, Colors::White);
         s.PopLayer();
+
+        // Scaled-down icon with transparent (black) texels around it on a light panel: no dark fringe
+        // (premultiplied filtering) and no moire in the fine rings (mipmaps).
+        s.FillRect(Rect(1195, y, 80, 80), Color::Hex(0xF8FAFC), 8);
+        s.Image(Rect(1199, y + 4, 48, 48), 0, s.iconTexture);
+        s.Image(Rect(1251, y + 4, 20, 20), 0, s.iconTexture);
+        s.Image(Rect(1251, y + 30, 12, 12), 0, s.iconTexture);
+        s.Image(Rect(1199, y + 56, 20, 20), 0, s.iconTexture);
+        s.Image(Rect(1227, y + 52, 24, 24), 0, s.dotTexture);  // 8 px texture magnified 3x
     }
 
     // --- Row 5 left: glyphs, image, noise ---------------------------------------------------------
     y += 118;
-    s.Text("Glyph (R8 atlas), Image (straight alpha), Noise mono / color", 13, {20, y}, label);
+    s.Text("Glyph (R8 atlas), Image (premultiplied, mipmapped), Noise mono / color", 13, {20, y}, label);
     s.Text("Backdrop blur (animated radius) + layers: blend modes, opacity, layer blur", 13, {640, y}, label);
     y += 26;
     const float rowTop = y;
@@ -770,6 +781,24 @@ std::vector<u8> BuildImage(int n) {
             if (checker) c = c * Color(0.75f, 0.75f, 0.75f, 1.0f);
             float d = Vec2(u - 0.5f, v - 0.5f).Length();
             c.a = Saturate(1.6f - d * 2.6f);  // straight alpha falloff
+            u32 p = Pack(c);
+            std::memcpy(&px[(size_t(y) * n + x) * 4], &p, 4);
+        }
+    return px;
+}
+
+// Icon as a PNG decoder delivers it: straight alpha, fully transparent texels are black. An amber disc
+// with fine white rings (2 px every 8 px) that alias without mipmaps when drawn small.
+std::vector<u8> BuildIcon(int n) {
+    std::vector<u8> px(size_t(n) * n * 4, 0);
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            const float d = Vec2(x + 0.5f - n * 0.5f, y + 0.5f - n * 0.5f).Length();
+            const float a = Saturate(n * 0.45f - d + 0.5f);  // 1 px anti-aliased edge
+            if (a <= 0) continue;
+            const bool ring = std::fmod(d, 8.0f) < 2.0f;
+            Color c = ring ? Colors::White : Colors::Amber;
+            c.a = a;
             u32 p = Pack(c);
             std::memcpy(&px[(size_t(y) * n + x) * 4], &p, 4);
         }
@@ -1043,6 +1072,10 @@ int main(int argc, char** argv) {
                           LabelAtlas::kSize);
     const std::vector<u8> imagePixels = BuildImage(256);
     TexturePtr image = backend.CreateTexture({256, 256, TextureFormat::RGBA8}, imagePixels.data(), 256 * 4);
+    const std::vector<u8> iconPixels = BuildIcon(256);
+    TexturePtr icon = backend.CreateTexture({256, 256, TextureFormat::RGBA8}, iconPixels.data(), 256 * 4);
+    const std::vector<u8> dotPixels = BuildIcon(8);
+    TexturePtr dot = backend.CreateTexture({8, 8, TextureFormat::RGBA8}, dotPixels.data(), 8 * 4);
 
     InputLogger input;
     input.verbose = logInput;
@@ -1053,6 +1086,8 @@ int main(int argc, char** argv) {
     Scene scene;
     scene.atlas = &labels;
     scene.imageTexture = image.get();
+    scene.iconTexture = icon.get();
+    scene.dotTexture = dot.get();
     const double start = win32::TimeSeconds();
     double lastTitle = start;
     int frames = 0;

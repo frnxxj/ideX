@@ -298,7 +298,9 @@ ideX::DestroyContext();
 - `ideX::GetIO().wantCaptureMouse` / `wantCaptureKeyboard` tell your app when the UI is using the input.
 - The host's D3D11 pipeline state is saved and restored around ideX rendering.
 - Background blur blurs the host's scene, so "glass" menus work on top of a game.
-- Images: `ideX::ImplDX11_CreateTexture(w, h, rgba)` or `ImplDX11_WrapTexture(srv, w, h)` for your own textures.
+- Images: `ideX::ImplDX11_CreateTexture(w, h, rgba)` (straight alpha in; stored premultiplied with mipmaps, so
+  scaled images have no dark fringes and no shimmer) or `ImplDX11_WrapTexture(srv, w, h, premultiplied)` for your
+  own textures.
 - Device loss (TDR, driver update, GPU switch): when `Present` returns `DXGI_ERROR_DEVICE_REMOVED` / `_RESET`
   or `ideX::ImplDX11_IsDeviceLost()` is true, call `ideX::ImplDX11_InvalidateDeviceObjects()`, recreate your
   device and swap chain, then `ideX::ImplDX11_CreateDeviceObjects(newDevice, newContext)`. The UI and textures
