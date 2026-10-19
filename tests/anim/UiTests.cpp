@@ -629,6 +629,36 @@ TEST(Tooltip_SuppressedAfterClick) {
     CHECK(shown);
 }
 
+TEST(Tooltip_ComboInsideTabsScroll) {
+    Fixture f({800.0f, 600.0f});
+    auto* tabs = f.root->Add<Tabs>();
+    tabs->layout.height = Length::Fill();
+    Widget* page = tabs->AddTab("A");
+    auto* sv = page->Add<ScrollView>();
+    sv->layout.height = Length::Fill();
+    auto* card = sv->Add<Panel>(Panel::Variant::Card);
+    auto* combo = card->Add<ComboBox>(std::vector<std::string>{"x", "y"});
+    combo->tooltip = "tip";
+    f.Settle(1.0f);
+    Vec2 p = combo->Bounds().Center();
+    f.Move(p);
+    f.Frame();
+    f.Frame();
+    f.Down(p);
+    f.Frame();
+    f.Up(p);
+    f.ctx.OnMouseLeave();  // what Win32 sends after ReleaseCapture
+    f.Frame();
+    f.Move(p);
+    f.Settle(1.5f);
+    CHECK(combo->IsOpen());
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* t = dynamic_cast<Tooltip*>(c.get())) {
+            CHECK(!t->IsShown());
+            if (t->IsShown()) std::printf("  tooltip shown: %s\n", t->Text().c_str());
+        }
+}
+
 // Builds one of everything.
 static void BuildGallery(Widget* root) {
     auto* tabs = root->Add<Tabs>();
