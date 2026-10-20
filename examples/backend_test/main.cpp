@@ -7,6 +7,7 @@
 //   backend_test --log-input          print translated input events to the console
 //   --warp                            use the WARP software rasterizer (reference images)
 //   --device-loss                     with --screenshot: recreate the device and check the frame is unchanged
+//   --debug-shaders                   compile the HLSL at runtime (BackendOptions::debugShaders)
 #include "ideX/backends/dx11/DX11Backend.h"
 #include "ideX/backends/dx11/DX11SwapChain.h"
 #include "ideX/platform/win32/Win32Platform.h"
@@ -1009,6 +1010,7 @@ int main(int argc, char** argv) {
     bool logInput = false;
     bool warp = false;
     bool deviceLossTest = false;
+    bool debugShaders = false;
     float scaleOverride = 0;
     std::vector<std::pair<Crop, std::string>> zooms;
     for (int i = 1; i < argc; ++i) {
@@ -1016,6 +1018,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--log-input")) logInput = true;
         else if (!std::strcmp(argv[i], "--warp")) warp = true;
         else if (!std::strcmp(argv[i], "--device-loss")) deviceLossTest = true;
+        else if (!std::strcmp(argv[i], "--debug-shaders")) debugShaders = true;
         else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scaleOverride = (float)std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--zoom") && i + 6 < argc) {
             Crop c{std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), std::atoi(argv[i + 3]), std::atoi(argv[i + 4]),
@@ -1052,6 +1055,7 @@ int main(int argc, char** argv) {
     auto swapChain = std::make_unique<dx11::SwapChain>(device.Get(), sd);
     dx11::BackendOptions bo;
     bo.preserveState = true;
+    bo.debugShaders = debugShaders;
     dx11::Backend backend(device.Get(), context.Get(), bo);
     if (!swapChain->IsValid() || !backend.IsValid()) {
         std::printf("swap chain or backend failed\n");

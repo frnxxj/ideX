@@ -26,7 +26,9 @@ struct BackendOptions {
     // Saves and restores the whole D3D11 pipeline state around Execute(), like imgui_impl_dx11.
     // Keep it on when drawing into a host renderer (overlay); a standalone app can turn it off.
     bool preserveState = true;
-    // Compile the embedded shaders with debug info (PIX / RenderDoc source stepping).
+    // Compile the embedded HLSL at runtime with debug info (PIX / RenderDoc source stepping) instead of
+    // using the bytecode precompiled at build time. Loads d3dcompiler_47.dll on demand (falls back to the
+    // precompiled shaders when it is missing); nothing else needs that DLL.
     bool debugShaders = false;
 };
 
