@@ -145,6 +145,7 @@ public:
     void OnMouseLeave() override;
     bool OnKeyDown(const KeyEvent& e) override;
     void OnFocusChanged(bool focused) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::MenuBar; }
 
 private:
     struct Entry {

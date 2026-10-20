@@ -80,6 +80,7 @@ public:
     bool OnRowMouseDown(size_t row, Vec2 local, const MouseEvent& e) override;
     void OnUpdate(float dt) override;
     bool OnKeyDown(const KeyEvent& e) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Tree; }
 
 private:
     void Flatten();

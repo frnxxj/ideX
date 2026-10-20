@@ -34,6 +34,10 @@ public:
     void OnPaint(DrawList& dl) override;
     bool OnMouseDown(const MouseEvent& e) override;
     bool OnKeyDown(const KeyEvent& e) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Button; }
+    std::string GetAccessibleName() const override {
+        return !accessibleName.empty() ? accessibleName : !text.empty() ? text : tooltip;
+    }
 
 protected:
     ControlState state_;

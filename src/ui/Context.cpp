@@ -179,6 +179,7 @@ void Context::ScheduleRedraw(double secondsFromNow) {
 // Widget lifetime bookkeeping
 // ===========================================================================
 void Context::WidgetDestroyed(Widget* w) {
+    for (ContextObserver* o : observers_.list) o->OnWidgetDestroyed(w);
     if (hoverTarget_ == w) hoverTarget_ = nullptr;
     std::erase(hoverChain_, w);
     if (capture_ == w) capture_ = nullptr;
@@ -492,8 +493,18 @@ void Context::OnKey(Key key, bool down, bool repeat, KeyMods mods) {
         }
     }
     if (down && !handled) {
+        const bool plain = !mods.ctrl && !mods.alt && !mods.super;
         if (key == Key::Tab && !mods.ctrl && !mods.alt) {
             FocusNext(mods.shift);
+        } else if (plain && !mods.shift && focused_ &&
+                   (key == Key::Left || key == Key::Right || key == Key::Up || key == Key::Down)) {
+            // Arrows the focused widget did not use move the focus spatially.
+            MoveFocus(key == Key::Left ? FocusDirection::Left
+                      : key == Key::Right ? FocusDirection::Right
+                      : key == Key::Up ? FocusDirection::Up
+                                       : FocusDirection::Down);
+        } else if (plain && !repeat && focused_ && (key == Key::Enter || key == Key::Space)) {
+            ActivateFocused();  // widgets without their own key handling activate like a click
         } else if (key == Key::F10 && mods.shift) {
             // Keyboard context menu of the focused widget (or its nearest ancestor with one).
             for (Widget* w = focused_; w; w = w->parent_) {
@@ -571,6 +582,8 @@ void Context::SetFocus(Widget* w, bool viaKeyboard) {
         if (viaKeyboard)
             for (Widget* p = w->parent_; p; p = p->parent_) p->OnDescendantFocused(w);
     }
+    if (focused_ == w)
+        for (ContextObserver* o : observers_.list) o->OnFocusChanged(w);
 }
 
 void Context::CollectFocusable(Widget* w, std::vector<Widget*>& out) {
@@ -593,6 +606,74 @@ void Context::FocusNext(bool backwards) {
     else index = (int(it - focusScratch_.begin()) + (backwards ? n - 1 : 1)) % n;
     SetFocus(focusScratch_[size_t(index)], true);
 }
+
+bool Context::MoveFocus(FocusDirection dir) {
+    focusScratch_.clear();
+    for (size_t i = popups_.size(); i-- > 0 && focusScratch_.empty();)
+        if (popups_[i]->IsOpen()) CollectFocusable(popups_[i], focusScratch_);
+    if (focusScratch_.empty()) CollectFocusable(root_.get(), focusScratch_);
+    if (focusScratch_.empty()) return false;
+    if (!focused_ || std::find(focusScratch_.begin(), focusScratch_.end(), focused_) == focusScratch_.end()) {
+        SetFocus(focusScratch_.front(), true);  // nothing focused in scope yet: start at the first widget
+        return true;
+    }
+    const Rect cur = focused_->ScreenBounds();
+    const Vec2 axis = dir == FocusDirection::Left ? Vec2{-1.0f, 0.0f}
+                    : dir == FocusDirection::Right ? Vec2{1.0f, 0.0f}
+                    : dir == FocusDirection::Up ? Vec2{0.0f, -1.0f}
+                                                : Vec2{0.0f, 1.0f};
+    const bool horizontal = axis.y == 0.0f;
+    Widget* best = nullptr;
+    float bestScore = kInfinity;
+    for (Widget* w : focusScratch_) {
+        if (w == focused_ || focused_->IsAncestorOf(w) || w->IsAncestorOf(focused_)) continue;
+        Rect r = w->ScreenBounds();
+        if (r.IsEmpty()) continue;
+        // Must lie in that direction: its near edge past our center (a wide widget below that also
+        // reaches further right is "below", not "right").
+        float primary = horizontal ? (r.Center().x - cur.Center().x) * axis.x : (r.Center().y - cur.Center().y) * axis.y;
+        bool beyond = dir == FocusDirection::Right ? r.x >= cur.Center().x
+                    : dir == FocusDirection::Left ? r.Right() <= cur.Center().x
+                    : dir == FocusDirection::Down ? r.y >= cur.Center().y
+                                                  : r.Bottom() <= cur.Center().y;
+        if (primary <= 0.5f || !beyond) continue;
+        // Distance between the facing edges, plus misalignment on the other axis (0 when they overlap).
+        float gap = dir == FocusDirection::Right ? r.x - cur.Right()
+                  : dir == FocusDirection::Left ? cur.x - r.Right()
+                  : dir == FocusDirection::Down ? r.y - cur.Bottom()
+                                                : cur.y - r.Bottom();
+        float lo = horizontal ? std::max(r.y, cur.y) : std::max(r.x, cur.x);
+        float hi = horizontal ? std::min(r.Bottom(), cur.Bottom()) : std::min(r.Right(), cur.Right());
+        float misalign = std::max(0.0f, lo - hi);
+        // Candidates overlapping our row / column ("in the beam") always win over diagonal ones.
+        float score = std::max(0.0f, gap) + misalign * 2.5f + (lo < hi ? 0.0f : 100000.0f);
+        if (score < bestScore) {
+            bestScore = score;
+            best = w;
+        }
+    }
+    if (!best) return false;
+    SetFocus(best, true);
+    return true;
+}
+
+bool Context::ActivateFocused() {
+    if (!focused_ || !focused_->IsEnabled()) return false;
+    Rect r = focused_->Bounds();
+    MouseEvent e;
+    e.pos = r.Center();
+    e.mods = mods_;
+    focused_->OnClick(e);
+    FlushRemovals();
+    return true;
+}
+
+void Context::AddObserver(ContextObserver* observer) {
+    if (observer && std::find(observers_.list.begin(), observers_.list.end(), observer) == observers_.list.end())
+        observers_.list.push_back(observer);
+}
+
+void Context::RemoveObserver(ContextObserver* observer) { std::erase(observers_.list, observer); }
 
 void Context::CaptureMouse(Widget* w) { capture_ = w; }
 void Context::ReleaseMouse() { capture_ = nullptr; }

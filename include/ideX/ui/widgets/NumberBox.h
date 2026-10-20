@@ -54,6 +54,15 @@ public:
     bool OnMouseUp(const MouseEvent& e) override;
     bool OnMouseWheel(const MouseEvent& e) override;
     bool OnKeyDown(const KeyEvent& e) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Spinner; }
+    bool GetAccessibleRange(AccessibleRange& r) const override {
+        r = {value_, min, max, step, step * 10.0};
+        return true;
+    }
+    bool SetAccessibleRangeValue(double v) override {
+        SetValue(v);
+        return true;
+    }
 
 private:
     Rect SpinRect(int dir) const;  // +1 = up, -1 = down

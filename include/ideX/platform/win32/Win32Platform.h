@@ -11,6 +11,10 @@
 
 struct HWND__;  // HWND without <windows.h>
 
+namespace ideX::ui {
+class Context;  // only for IInputSink::UiContext (no dependency on the UI library)
+}
+
 namespace ideX::win32 {
 
 // Same types as WPARAM / LPARAM / LRESULT, so Win32 values pass through without casts.
@@ -54,6 +58,8 @@ public:
     virtual void OnComposition(const CompositionEvent& /*e*/) {}
     // Caret of the focused text field in client DIPs, where the IME windows are placed.
     virtual bool TextInputCaret(Rect& /*clientDip*/) { return false; }
+    // The UI context behind the sink, if any (win32::Window exposes it to UI Automation).
+    virtual ui::Context* UiContext() { return nullptr; }
 };
 
 // Adapts any object with the Context methods (e.g. ui::Context) to IInputSink.
@@ -77,6 +83,10 @@ public:
     bool TextInputCaret(Rect& r) override {
         if constexpr (requires { ctx_.TextInputCaret(r); }) return ctx_.TextInputCaret(r);
         else return false;
+    }
+    ui::Context* UiContext() override {
+        if constexpr (std::is_same_v<Ctx, ui::Context>) return &ctx_;
+        else return nullptr;
     }
 
 private:

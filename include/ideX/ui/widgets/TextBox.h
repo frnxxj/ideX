@@ -76,6 +76,22 @@ public:
     bool OnComposition(const CompositionEvent& e) override;
     bool TextInputCaret(Rect& screenRect) const override;
     void OnFocusChanged(bool focused) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Edit; }
+    std::string GetAccessibleName() const override {
+        return !accessibleName.empty() ? accessibleName : !placeholder.empty() ? placeholder : tooltip;
+    }
+    bool GetAccessibleValue(std::string& value) const override {
+        if (password) return false;  // never exposed
+        value = text_;
+        return true;
+    }
+    bool SetAccessibleValue(std::string_view value) override {
+        if (readOnly) return false;
+        SetText(std::string(value));
+        return true;
+    }
+    bool IsAccessibleValueReadOnly() const override { return readOnly; }
+    bool IsAccessiblePassword() const override { return password; }
 
 private:
     // A visual line in view bytes: [begin, end) is drawn; positions up to `next` belong to it.

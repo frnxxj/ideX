@@ -30,6 +30,15 @@ public:
     bool OnMouseMove(const MouseEvent& e) override;
     bool OnMouseUp(const MouseEvent& e) override;
     bool OnKeyDown(const KeyEvent& e) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Slider; }
+    bool GetAccessibleRange(AccessibleRange& r) const override {
+        r = {value_, min, max, step > 0.0f ? step : (max - min) * 0.01, (max - min) * 0.1};
+        return true;
+    }
+    bool SetAccessibleRangeValue(double v) override {
+        SetValue(float(v));
+        return true;
+    }
 
 private:
     Rect TrackRect() const;

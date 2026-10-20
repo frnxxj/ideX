@@ -39,6 +39,12 @@ public:
     void OnPaint(DrawList& dl) override;
     bool OnMouseDown(const MouseEvent& e) override;
     bool OnKeyDown(const KeyEvent& e) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::ComboBox; }
+    bool GetAccessibleValue(std::string& value) const override {
+        const std::string* s = SelectedText();
+        value = s ? *s : std::string();
+        return true;
+    }
 
 private:
     friend class ComboItem;

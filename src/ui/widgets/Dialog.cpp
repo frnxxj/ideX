@@ -91,6 +91,8 @@ void Dialog::OnPaint(DrawList& dl) {
     dl.FillRect(r, Color::Black(t.dark ? 0.45f : 0.25f));  // faded by the popup opacity
 }
 
+std::string Dialog::GetAccessibleName() const { return accessibleName.empty() ? title_->text : accessibleName; }
+
 bool Dialog::OnMouseDown(const MouseEvent& e) {
     if (closeOnBackdropClick && !card_->Bounds().Contains(e.pos)) Close();
     return true;  // the backdrop swallows clicks
