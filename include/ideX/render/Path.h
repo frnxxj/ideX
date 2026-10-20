@@ -73,8 +73,27 @@ public:
         std::vector<Vec2> points;
         bool closed = false;
     };
-    // Converts curves into polylines. `tolerance` is the max deviation in user units.
+    // Converts curves into polylines, appended to `out`. `tolerance` is the max deviation in user units.
+    // Every contour owns a vector, so this allocates; per-frame code should prefer FlatContours.
     void Flatten(std::vector<Contour>& out, float tolerance = 0.25f) const;
+
+    // Flattened contours stored back to back. Keep one around and reuse it: Flatten() replaces its
+    // content without allocating once its buffers are large enough.
+    struct FlatContours {
+        struct Range {
+            u32 begin = 0, count = 0;  // in `points`
+            bool closed = false;
+        };
+        std::vector<Vec2> points;
+        std::vector<Range> contours;
+
+        void Clear() {
+            points.clear();
+            contours.clear();
+        }
+        std::span<const Vec2> Points(const Range& r) const { return {points.data() + r.begin, r.count}; }
+    };
+    void Flatten(FlatContours& out, float tolerance = 0.25f) const;
 
 private:
     enum class Verb : u8 { Move, Line, Quad, Cubic, Close };

@@ -92,6 +92,8 @@ private:
     double minY, maxY;
     double inv_size = 0;
 
+    // ideX change: reset() / clear() rewind the pool and keep its blocks for the next call (they are
+    // freed by the destructor), so a reused Earcut object does not allocate once it has warmed up.
     template <typename T, typename Alloc = std::allocator<T>>
     class ObjectPool {
     public:
@@ -100,13 +102,19 @@ private:
             reset(blockSize_);
         }
         ~ObjectPool() {
-            clear();
+            for (auto& block : allocations) {
+                alloc_traits::deallocate(alloc, block.first, block.second);
+            }
         }
         template <typename... Args>
         T* construct(Args&&... args) {
-            if (currentIndex >= blockSize) {
-                currentBlock = alloc_traits::allocate(alloc, blockSize);
-                allocations.emplace_back(currentBlock);
+            if (currentIndex >= currentSize) {
+                if (nextBlock == allocations.size()) {
+                    allocations.emplace_back(alloc_traits::allocate(alloc, blockSize), blockSize);
+                }
+                currentBlock = allocations[nextBlock].first;
+                currentSize = allocations[nextBlock].second;
+                ++nextBlock;
                 currentIndex = 0;
             }
             T* object = &currentBlock[currentIndex++];
@@ -114,24 +122,24 @@ private:
             return object;
         }
         void reset(std::size_t newBlockSize) {
-            for (auto allocation : allocations) {
-                alloc_traits::deallocate(alloc, allocation, blockSize);
-            }
-            allocations.clear();
             blockSize = std::max<std::size_t>(1, newBlockSize);
             currentBlock = nullptr;
-            currentIndex = blockSize;
+            currentIndex = currentSize = 0;
+            nextBlock = 0;
         }
         void clear() { reset(blockSize); }
     private:
         T* currentBlock = nullptr;
-        std::size_t currentIndex = 1;
+        std::size_t currentIndex = 0;
+        std::size_t currentSize = 0;
         std::size_t blockSize = 1;
-        std::vector<T*> allocations;
+        std::size_t nextBlock = 0;
+        std::vector<std::pair<T*, std::size_t>> allocations;  // (block, element count)
         Alloc alloc;
         typedef typename std::allocator_traits<Alloc> alloc_traits;
     };
     ObjectPool<Node> nodes;
+    std::vector<Node*> holeQueue;  // ideX change: reused by eliminateHoles()
 };
 
 template <typename N> template <typename Polygon>
@@ -428,7 +436,8 @@ typename Earcut<N>::Node*
 Earcut<N>::eliminateHoles(const Polygon& points, Node* outerNode) {
     const size_t len = points.size();
 
-    std::vector<Node*> queue;
+    std::vector<Node*>& queue = holeQueue;
+    queue.clear();
     for (size_t i = 1; i < len; i++) {
         Node* list = linkedList(points[i], false);
         if (list) {

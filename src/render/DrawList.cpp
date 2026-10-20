@@ -14,7 +14,7 @@ constexpr u32 kWhite = 0xFFFFFFFFu;
 // Scratch shared by all draw lists of a thread (keeps DrawList.h free of internal types).
 struct Scratch {
     Tessellator tess;
-    std::vector<Path::Contour> contours;
+    Path::FlatContours flat;
     std::vector<TessContour> tessContours;
     std::vector<Vec2> points;
     TextLayout layout;  // DrawList::Text(font, ...)
@@ -538,10 +538,9 @@ void DrawList::FillPath(const Path& path, const Paint& p, FillRule rule) {
     Rect bounds = path.Bounds();
     if (CulledDevice(bounds.Expanded(aa))) return;
     Scratch& s = GetScratch();
-    s.contours.clear();
-    path.Flatten(s.contours, aa * 0.25f);
+    path.Flatten(s.flat, aa * 0.25f);
     s.tessContours.clear();
-    for (const Path::Contour& c : s.contours) s.tessContours.push_back({c.points, true});
+    for (const auto& c : s.flat.contours) s.tessContours.push_back({s.flat.Points(c), true});
     s.tess.Clear();
     s.tess.Fill(s.tessContours, aa, rule);
     EmitMesh(p, bounds);
@@ -555,10 +554,9 @@ void DrawList::StrokePath(const Path& path, const Paint& p, const StrokeStyle& s
     if (style.cap == LineCap::Square) grow = std::max(grow, style.width * 0.71f);
     if (CulledDevice(bounds.Expanded(grow + aa))) return;
     Scratch& s = GetScratch();
-    s.contours.clear();
-    path.Flatten(s.contours, aa * 0.25f);
+    path.Flatten(s.flat, aa * 0.25f);
     s.tessContours.clear();
-    for (const Path::Contour& c : s.contours) s.tessContours.push_back({c.points, c.closed});
+    for (const auto& c : s.flat.contours) s.tessContours.push_back({s.flat.Points(c), c.closed});
     s.tess.Clear();
     s.tess.Stroke(s.tessContours, style, aa, aa * 0.25f);
     EmitMesh(p, bounds.Expanded(style.width * 0.5f));
