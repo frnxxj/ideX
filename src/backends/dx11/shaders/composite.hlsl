@@ -147,3 +147,13 @@ float4 PSBlend(float4 svpos : SV_Position) : SV_Target
     float ao = s.a + b.a * (1.0 - s.a);
     return float4(co, ao);
 }
+
+// Copies a UNORM image into a render target typed _SRGB (MSAA hosts, which cannot take a plain copy):
+// writes the linear value, which the hardware encodes back to the same sRGB-space bytes.
+float4 PSLinearize(float4 svpos : SV_Position) : SV_Target
+{
+    float4 c = gLayer.Load(int3(svpos.xy, 0));
+    float3 lo = c.rgb / 12.92;
+    float3 hi = pow(max((c.rgb + 0.055) / 1.055, 0.0), 2.4);
+    return float4((c.rgb <= 0.04045) ? lo : hi, c.a);
+}

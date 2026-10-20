@@ -920,24 +920,37 @@ int DumpDebugMessages(ID3D11Device* dev) {
     return shown;
 }
 
-// Binds sentinel host state, runs Execute into an offscreen target and checks the state came back.
+// A host render target for the embedded-mode checks.
+struct HostTarget {
+    const char* name;
+    DXGI_FORMAT resourceFormat;
+    DXGI_FORMAT viewFormat;
+    UINT samples;  // > 1: the backdrop / blend copies must resolve first
+    const wchar_t* file;
+};
+
+// Binds sentinel host state, runs Execute into an offscreen host target (cleared to a color first, so the
+// UI is composited over existing contents) and checks the state came back. `out` receives the target's
+// bytes (resolved when multisampled).
 bool CheckStatePreserved(ID3D11Device* dev, ID3D11DeviceContext* ctx, dx11::Backend& backend, const RenderFrame& frame,
-                         int w, int h, UINT samples) {
+                         int w, int h, const HostTarget& host, Pixels& out) {
     D3D11_TEXTURE2D_DESC td{};
     td.Width = (UINT)w;
     td.Height = (UINT)h;
     td.MipLevels = td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;  // typeless resource + sRGB view: the backdrop path must cope
-    td.SampleDesc.Count = samples;  // > 1: the backdrop / blend copies must resolve first
+    td.Format = host.resourceFormat;
+    td.SampleDesc.Count = host.samples;
     td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> tex;
     ComPtr<ID3D11RenderTargetView> rtv, hostRtv;
     D3D11_RENDER_TARGET_VIEW_DESC rd{};
-    rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    rd.ViewDimension = samples > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+    rd.Format = host.viewFormat;
+    rd.ViewDimension = host.samples > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
     if (FAILED(dev->CreateTexture2D(&td, nullptr, &tex)) || FAILED(dev->CreateRenderTargetView(tex.Get(), &rd, &rtv)) ||
         FAILED(dev->CreateRenderTargetView(tex.Get(), &rd, &hostRtv)))
         return false;
+    const float hostColor[4] = {0.2f, 0.3f, 0.4f, 1.0f};
+    ctx->ClearRenderTargetView(hostRtv.Get(), hostColor);
 
     D3D11_BLEND_DESC bd{};
     bd.RenderTarget[0].RenderTargetWriteMask = 0x5;
@@ -977,29 +990,34 @@ bool CheckStatePreserved(ID3D11Device* dev, ID3D11DeviceContext* ctx, dx11::Back
               topo == D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP;
     ctx->ClearState();
 
-    // Save what was drawn into the host target (resolve first when multisampled).
+    // Read back the stored bytes (resolve first when multisampled; typeless resolves as UNORM).
     td.SampleDesc.Count = 1;
     td.BindFlags = 0;
     td.Usage = D3D11_USAGE_STAGING;
     td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> staging, resolved;
     dev->CreateTexture2D(&td, nullptr, &staging);
-    if (samples > 1) {
+    if (host.samples > 1) {
         D3D11_TEXTURE2D_DESC rdsc = td;
         rdsc.Usage = D3D11_USAGE_DEFAULT;
         rdsc.CPUAccessFlags = 0;
         dev->CreateTexture2D(&rdsc, nullptr, &resolved);
-        ctx->ResolveSubresource(resolved.Get(), 0, tex.Get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+        const DXGI_FORMAT resolveFormat =
+            host.resourceFormat == DXGI_FORMAT_R8G8B8A8_TYPELESS ? DXGI_FORMAT_R8G8B8A8_UNORM : host.resourceFormat;
+        ctx->ResolveSubresource(resolved.Get(), 0, tex.Get(), 0, resolveFormat);
         ctx->CopyResource(staging.Get(), resolved.Get());
     } else {
         ctx->CopyResource(staging.Get(), tex.Get());
     }
     D3D11_MAPPED_SUBRESOURCE m;
-    if (SUCCEEDED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) {
-        SavePng(samples > 1 ? L"embedded_msaa.png" : L"embedded_typeless.png", w, h, (const u8*)m.pData, m.RowPitch,
-                Crop{}, true);
-        ctx->Unmap(staging.Get(), 0);
-    }
+    if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    out.w = w;
+    out.h = h;
+    out.data.resize(size_t(w) * h * 4);
+    for (int y = 0; y < h; ++y)
+        std::memcpy(&out.data[size_t(y) * w * 4], (const u8*)m.pData + size_t(y) * m.RowPitch, size_t(w) * 4);
+    ctx->Unmap(staging.Get(), 0);
+    SavePng(host.file, w, h, out.data.data(), UINT(w * 4), Crop{}, true);
     return ok;
 }
 
@@ -1135,15 +1153,39 @@ int main(int argc, char** argv) {
                             ? "saved"
                             : "FAILED");
         }
-        // Embedded-mode check against a typeless/sRGB host target.
+        // Embedded mode: sRGB views on typeless resources are drawn through a UNORM alias; typed _SRGB
+        // resources through an intermediate target. Both must store the same bytes (typed sRGB vs. the
+        // typeless reference; MSAA resolves average differently in sRGB, so edges get a tolerance).
         scene.Reset(pixelScale());
         BuildScene(scene, 1.0f, {-1, -1}, Vec2(1280, 900));
         RenderFrame frame = scene.Frame(1280, 900, atlas.get(), lut.get(), Colors::Black);
         frame.clear = false;
-        std::printf("state preserved after Execute (embedded, typeless + sRGB view host target): %s\n",
-                    CheckStatePreserved(device.Get(), context.Get(), backend, frame, 1280, 900, 1) ? "OK" : "FAILED");
-        std::printf("state preserved after Execute (embedded, 4x MSAA host target): %s\n",
-                    CheckStatePreserved(device.Get(), context.Get(), backend, frame, 1280, 900, 4) ? "OK" : "FAILED");
+        const HostTarget hosts[] = {
+            {"typeless + sRGB view", DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 1,
+             L"embedded_typeless.png"},
+            {"4x MSAA, typeless + sRGB view", DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4,
+             L"embedded_msaa.png"},
+            {"typed sRGB", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 1, L"embedded_srgb.png"},
+            {"4x MSAA, typed sRGB", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4,
+             L"embedded_srgb_msaa.png"},
+        };
+        Pixels hostPixels[4];
+        bool embeddedOk = true;
+        for (int i = 0; i < 4; ++i) {
+            const bool preserved =
+                CheckStatePreserved(device.Get(), context.Get(), backend, frame, 1280, 900, hosts[i], hostPixels[i]);
+            std::printf("embedded, %s host target: state preserved %s", hosts[i].name, preserved ? "OK" : "FAILED");
+            embeddedOk &= preserved;
+            if (i >= 2) {  // typed sRGB vs. the typeless reference with the same sample count
+                const bool msaa = hosts[i].samples > 1;
+                const ImageDiff d = Compare(hostPixels[i - 2], hostPixels[i], msaa ? 8 : 1);
+                const bool same = d.differing <= (msaa ? hostPixels[i].data.size() / 4 / 100 : 0);
+                std::printf(", matches the typeless reference %s (max diff %d, %zu texels > %d)", same ? "OK" : "FAILED",
+                            d.maxDiff, d.differing, msaa ? 8 : 1);
+                embeddedOk &= same;
+            }
+            std::printf("\n");
+        }
         bool lossOk = true;
         if (deviceLossTest) {
             // Simulated device loss: everything ideX made goes with the old device, a new device and swap
@@ -1182,7 +1224,7 @@ int main(int argc, char** argv) {
         }
         int warnings = DumpDebugMessages(device.Get());
         std::printf("D3D11 debug layer: %s\n", warnings < 0 ? "not available" : warnings == 0 ? "no warnings" : "see above");
-        return ok && lossOk ? 0 : 2;
+        return ok && lossOk && embeddedOk ? 0 : 2;
     }
 
     MSG msg{};
