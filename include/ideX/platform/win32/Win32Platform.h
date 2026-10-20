@@ -137,7 +137,15 @@ bool HandleImeMessage(Ctx& ctx, HWND__* hwnd, unsigned msg, WParam wp, LParam lp
 void ResetInputState(HWND__* hwnd);
 
 // ---------------------------------------------------------------------------
-// IPlatformServices for Win32: cursors, UTF-8 clipboard, QPC time.
+// Eyedropper: freezes all monitors in a fullscreen overlay with a magnifier under the cursor. Click picks
+// the pixel, Escape / right click cancel, arrow keys move by one pixel and Enter picks. Returns at once
+// (false when the overlay could not be created); `done` runs later from the message loop, with the color
+// or nullopt. One pick at a time: a second call while one is open returns false.
+// ---------------------------------------------------------------------------
+bool PickScreenColor(std::function<void(std::optional<Color>)> done);
+
+// ---------------------------------------------------------------------------
+// IPlatformServices for Win32: cursors, UTF-8 clipboard, QPC time, eyedropper.
 // ---------------------------------------------------------------------------
 class PlatformServices final : public IPlatformServices {
 public:
@@ -148,6 +156,10 @@ public:
     std::string GetClipboardText() override;
     void SetClipboardText(std::string_view text) override;
     double TimeSeconds() override { return win32::TimeSeconds(); }
+    bool CanPickScreenColor() const override { return true; }
+    bool PickScreenColor(std::function<void(std::optional<Color>)> done) override {
+        return win32::PickScreenColor(std::move(done));
+    }
 
 private:
     HWND__* hwnd_ = nullptr;

@@ -26,6 +26,15 @@ struct FakePlatform final : IPlatformServices {
     std::string GetClipboardText() override { return clipboard; }
     void SetClipboardText(std::string_view t) override { clipboard = std::string(t); }
     double TimeSeconds() override { return time; }
+    // Eyedropper: off unless a test turns it on; the pending pick is completed by the test.
+    bool canPick = false;
+    std::function<void(std::optional<Color>)> pick;
+    bool CanPickScreenColor() const override { return canPick; }
+    bool PickScreenColor(std::function<void(std::optional<Color>)> done) override {
+        if (!canPick) return false;
+        pick = std::move(done);
+        return true;
+    }
 };
 
 struct Fixture {
@@ -1234,6 +1243,124 @@ TEST(ColorPicker_HsvHexKeyboard) {
     f.Key(Key::Right, Ctrl());
     CHECK(p->GetHSV().h > before.h);
     f.Settle(0.5f);
+}
+
+TEST(ColorFormat_FormatAndParse) {
+    const Color c = Color::Hex(0x915151u);
+    CHECK(FormatColor(c, ColorFormat::Hex) == "#915151");
+    CHECK(FormatColor(c, ColorFormat::Rgb) == "145, 81, 81");
+    CHECK(FormatColor(c, ColorFormat::Rgb, true, true) == "rgb(145 81 81)");
+    CHECK(FormatColor(c, ColorFormat::Hsl, true, true) == "hsl(0 28% 44%)");
+    CHECK(FormatColor(c, ColorFormat::Hsv) == "0, 44%, 57%");
+    CHECK(FormatColor(c.WithAlpha(0.5f), ColorFormat::Hex) == "#91515180");
+    CHECK(FormatColor(c.WithAlpha(0.5f), ColorFormat::Rgb, true, true) == "rgb(145 81 81 / 50%)");
+    CHECK(FormatColor(c.WithAlpha(0.5f), ColorFormat::Rgb, false) == "145, 81, 81");
+    CHECK(FormatColor(c, ColorFormat::Oklch, true, true).rfind("oklch(", 0) == 0);
+
+    // Every format reads back what it writes, up to its display precision: whole percents / degrees are
+    // within 2 / 255; OKLCH (3 decimals of chroma) within 4 for saturated colors near the gamut edge.
+    for (Color sample : {c, Color::Hex(0x3B6FF5u), Color::Hex(0x10E080u).WithAlpha(0.75f), Colors::White, Colors::Black}) {
+        for (int i = 0; i < int(ColorFormat::Count); ++i) {
+            for (bool css : {false, true}) {
+                const ColorFormat fmt = ColorFormat(i);
+                const int tol = fmt == ColorFormat::Oklch ? 4 : 2;
+                Color back;
+                const std::string s = FormatColor(sample, fmt, true, css);
+                CHECK(ParseColor(s, back, fmt));
+                const RGBA8 a = sample.ToRGBA8(), b = back.ToRGBA8();
+                CHECK(std::abs(a.r - b.r) <= tol && std::abs(a.g - b.g) <= tol && std::abs(a.b - b.b) <= tol &&
+                      std::abs(a.a - b.a) <= 2);
+            }
+        }
+    }
+
+    Color out;
+    CHECK(ParseColor("rgba(255, 0, 0, 0.5)", out) && out.ToRGBA8().r == 255 && out.ToRGBA8().a == 128);
+    CHECK(ParseColor("HSL(120deg 100% 50%)", out) && out.ToHexString() == "#00ff00");
+    CHECK(ParseColor("  #ABC ", out) && out.ToHexString() == "#aabbcc");
+    CHECK(ParseColor("336699", out, ColorFormat::Hex) && out.ToHexString() == "#336699");
+    CHECK(ParseColor("0 0 255", out, ColorFormat::Hex) && out.ToHexString() == "#0000ff");  // bare list in HEX: RGB
+    CHECK(ParseColor("240, 100%, 100%", out, ColorFormat::Hsv) && out.ToHexString() == "#0000ff");
+    CHECK(!ParseColor("336699", out, ColorFormat::Rgb));
+    CHECK(!ParseColor("#12345", out));
+    CHECK(!ParseColor("rgb(1, 2)", out));
+    CHECK(!ParseColor("cmyk(1 2 3 4)", out));
+    CHECK(!ParseColor("1, 2, 3, 4, 5", out, ColorFormat::Rgb));
+    CHECK(!ParseColor("red", out));
+}
+
+TEST(ColorPicker_FormatsMenuClipboardEyedropper) {
+    Fixture f({500.0f, 520.0f});
+    auto* p = f.root->Add<ColorPicker>(Color::Hex(0x915151u));
+    int changes = 0;
+    p->onChange = [&](Color) { ++changes; };
+    f.Frame();
+    TextBox* field = nullptr;
+    Button* eyedropper = nullptr;
+    for (auto& c : p->Children()) {
+        if (auto* tb = WidgetCast<TextBox>(c.get())) field = tb;
+        if (auto* b = WidgetCast<Button>(c.get())) eyedropper = b;
+    }
+    CHECK(field && eyedropper);
+    if (!field || !eyedropper) return;
+    CHECK(!eyedropper->visible);  // the platform has no eyedropper
+
+    // Format switch: the field follows, and accepts any format.
+    p->SetFormat(ColorFormat::Rgb);
+    CHECK(field->Text() == "145, 81, 81");
+    field->Focus();
+    field->SelectAll();
+    f.Type("hsl(240 100% 50%)");
+    f.Key(Key::Enter);
+    CHECK(p->GetColor().ToHexString() == "#0000ff");
+    CHECK(field->Text() == "0, 0, 255");
+
+    // Ctrl+C / Ctrl+V on the picker: CSS text in the current format.
+    p->Focus();
+    f.Key(Key::C, Ctrl());
+    CHECK(f.platform.clipboard == "rgb(0 0 255)");
+    f.platform.clipboard = "#00ff00";
+    f.Key(Key::V, Ctrl());
+    CHECK(p->GetColor().ToHexString() == "#00ff00");
+
+    // Right click: copy in any format, paste.
+    f.ctx.OnMouseButton(MouseButton::Right, true, p->SVRect().Center(), {}, 1);
+    f.ctx.OnMouseButton(MouseButton::Right, false, p->SVRect().Center(), {}, 1);
+    f.Frame();
+    MenuPopup* menu = TopMenu(f);
+    CHECK(menu != nullptr);
+    if (menu) {
+        Menu* m = menu->GetMenu();
+        CHECK(m->items[0].text == "Copy HEX" && m->items[0].shortcut == "#00ff00");
+        CHECK(m->items[2].shortcut == "hsl(120 100% 50%)");
+        bool hasPick = false;
+        for (const auto& item : m->items) hasPick |= item.text == "Pick from screen";
+        CHECK(!hasPick);
+        menu->Activate(4);  // Copy OKLCH
+        CHECK(f.platform.clipboard.rfind("oklch(", 0) == 0);
+        f.Frame();
+    }
+
+    // Eyedropper: the picked color keeps the current alpha.
+    f.platform.canPick = true;
+    p->SetColor(Color::Hex(0x000000u).WithAlpha(0.5f));
+    f.Frame();
+    CHECK(eyedropper->visible);
+    f.Click(eyedropper->Bounds().Center());
+    CHECK(static_cast<bool>(f.platform.pick));
+    const int before = changes;
+    f.platform.pick(Color::Hex(0xFF8000u));
+    CHECK(p->GetColor().ToHexString(true) == "#ff800080");
+    CHECK(changes == before + 1);
+    // Cancelled pick: nothing changes. A pick finishing after the picker is gone does nothing.
+    f.Click(eyedropper->Bounds().Center());
+    f.platform.pick(std::nullopt);
+    CHECK(p->GetColor().ToHexString(true) == "#ff800080");
+    f.Click(eyedropper->Bounds().Center());
+    auto late = std::move(f.platform.pick);
+    p->Remove();
+    f.Frame();
+    late(Colors::Red);
 }
 
 TEST(VirtualList_LargeCountScrollKeys) {

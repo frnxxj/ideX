@@ -7,6 +7,11 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 ## [Unreleased]
 
 ### Added
+- ColorPicker: eyedropper (pick a color anywhere on screen), format selector (HEX / RGB / HSL / HSV / OKLCH)
+  with a value field that accepts any of them, right-click menu (copy in every format, paste, pick from
+  screen), Ctrl+C / Ctrl+V. `ColorFormat`, `FormatColor()`, `ParseColor()`;
+  `IPlatformServices::CanPickScreenColor()` / `PickScreenColor()`; `win32::PickScreenColor()` (frozen
+  fullscreen overlay with a magnifier, arrow keys move by a pixel).
 - Text spacing like Figma: `TextSpacing` with `LineHeight` (Auto / Px / Percent / Multiple), `LetterSpacing`
   (Px / Percent) and paragraph spacing, used by `TextLayout`, `DrawList::Text` (`TextOptions::spacing`),
   `Font` measuring, `Label::spacing`, `TextBox::spacing` and `Theme::textSpacing`. `TextLine::top`,
@@ -26,6 +31,8 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 - GitHub Actions CI, `.gitattributes`, this changelog and the [API overview](docs/API.md).
 
 ### Changed
+- ColorPicker: the saturation / value square is two composed gradients (no diagonal seam from the
+  four-corner fill), and the hue / alpha thumbs stay inside their bars.
 - DX11 shaders are compiled at build time with fxc into the committed
   `src/backends/dx11/shaders/dx11_shaders_bytecode.inl`; `d3dcompiler_47.dll` is no longer linked and is
   loaded only for `BackendOptions::debugShaders`. Start-up to the first frame went from ~0.37 s to ~0.20 s.

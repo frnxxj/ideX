@@ -91,7 +91,7 @@ Which entry point to use:
 
 - `win32::Window`: a DPI-aware window that translates messages into ui::Context input
   (`SetInputTarget`), with `onResize`, `onPaint` and `onMessage` hooks.
-- `win32::PlatformServices`: cursor, clipboard and time for the UI. `win32::LoadSystemFonts()` makes
+- `win32::PlatformServices`: cursor, clipboard, time and the eyedropper (`win32::PickScreenColor`) for the UI. `win32::LoadSystemFonts()` makes
   Segoe UI (with icon and symbol fallbacks) the default font.
 
 ## UI
@@ -110,6 +110,10 @@ Which entry point to use:
   `ProgressBar`, `TextBox`, `ComboBox`, `Tabs`, `ScrollView`, `Panel`, `Window` (glass, draggable),
   `Label`, `Image`, `Separator`, `SvgIcon`, `Tooltip`.
 - `Theme` (dark and light) supplies colors, radii and fonts; widgets animate state changes.
+- `ColorPicker` ([`ui/widgets/ColorPicker.h`](../include/ideX/ui/widgets/ColorPicker.h)): square, hue and alpha
+  bars, eyedropper, `SetFormat(ColorFormat)` for the value field, a right-click copy / paste menu. The free
+  functions `FormatColor(color, format, withAlpha, css)` and `ParseColor(text, out, assumed)` convert colors
+  to and from HEX / RGB / HSL / HSV / OKLCH text (CSS functions or bare lists).
 
 ## Animation
 

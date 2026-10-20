@@ -9,6 +9,7 @@
 #include "platform/win32/Win32Platform.cpp"
 #include "platform/win32/Win32Fonts.cpp"
 #include "platform/win32/Win32Accessibility.cpp"
+#include "platform/win32/Win32ScreenColor.cpp"
 #include "impl/ideX_impl_win32.cpp"
 
 #if defined(_MSC_VER)

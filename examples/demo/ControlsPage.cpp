@@ -147,11 +147,13 @@ void BuildControlsPage(Widget* page, Context& ctx) {
 
     // --- Color picker ----------------------------------------------------------------------
     {
-        Widget* card = Card(left, "Color picker", "Square + hue + alpha + hex; arrows (Ctrl = hue / alpha) when focused.");
+        Widget* card = Card(left, "Color picker",
+                             "Square + hue + alpha; eyedropper, HEX / RGB / HSL / HSV / OKLCH, right click to copy or paste. "
+                             "Arrows (Ctrl = hue / alpha) when focused.");
         Widget* row = ControlsRow(card, 16.0f);
         row->layout.align = Align::Start;
         auto* picker = row->Add<ColorPicker>(Color::Hex(0x5B8CFFu));
-        picker->layout.width = 240;
+        picker->layout.width = 280;
         auto* preview = row->Add<Widget>();
         preview->layout.Size(96, 96);
         auto shown = std::make_shared<Animated<Color>>(picker->GetColor());

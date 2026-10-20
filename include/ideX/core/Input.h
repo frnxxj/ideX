@@ -1,7 +1,10 @@
 #pragma once
 
+#include "Color.h"
 #include "Math.h"
 
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -58,6 +61,11 @@ public:
     virtual std::string GetClipboardText() = 0;
     virtual void SetClipboardText(std::string_view text) = 0;
     virtual double TimeSeconds() = 0;
+    // Eyedropper: the user clicks anywhere on screen (Escape / right click cancel) and `done` receives that
+    // pixel's color, or nullopt when cancelled. It runs later, from the platform's message loop. Platforms
+    // without one keep the defaults (CanPickScreenColor() false, PickScreenColor() returns false).
+    virtual bool CanPickScreenColor() const { return false; }
+    virtual bool PickScreenColor(std::function<void(std::optional<Color>)> /*done*/) { return false; }
 };
 
 // ---------------------------------------------------------------------------
