@@ -30,7 +30,7 @@ file(GLOB_RECURSE IDEX_HEADERS CONFIGURE_DEPENDS include/ideX/*.h)
 
 add_library(ideX STATIC ${IDEX_CORE_SOURCES} ${IDEX_HEADERS})
 target_include_directories(ideX PUBLIC include PRIVATE src)
-target_link_libraries(ideX PRIVATE ideX_freetype)
+target_link_libraries(ideX PRIVATE ideX_freetype ideX_harfbuzz)
 
 if(MSVC)
     target_compile_options(ideX PRIVATE /W4 /permissive- /utf-8 /wd4100 /wd4201)
