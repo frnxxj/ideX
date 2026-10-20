@@ -72,7 +72,13 @@ endif()
 
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${IDEX_CORE_SOURCES} ${IDEX_HEADERS})
 
-# Examples and tests.
+# Examples and tests. Tests that need a window and a D3D11 device (WARP) are labelled "gpu":
+# `ctest -LE gpu` runs only the headless ones.
+option(IDEX_BUILD_TESTS "Build ideX unit tests" ON)
+if(IDEX_BUILD_TESTS)
+    enable_testing()
+endif()
+
 if(IDEX_BUILD_EXAMPLES)
     foreach(example demo backend_test dropin_dx11)
         if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/examples/${example}/CMakeLists.txt)
@@ -81,9 +87,7 @@ if(IDEX_BUILD_EXAMPLES)
     endforeach()
 endif()
 
-option(IDEX_BUILD_TESTS "Build ideX unit tests" ON)
 if(IDEX_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)
-    enable_testing()
     add_subdirectory(tests)
     add_test(NAME ideX_unity_files
              COMMAND ${CMAKE_COMMAND} -DIDEX_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckUnityFiles.cmake)

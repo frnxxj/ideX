@@ -22,3 +22,9 @@ endif()
 if(TARGET ideX)
     add_dependencies(dropin_dx11 ideX)
 endif()
+
+# Smoke test: 120 frames on WARP through the ImGui-style backends, with a simulated device loss halfway.
+if(IDEX_BUILD_TESTS)
+    add_test(NAME dropin_dx11_smoke COMMAND dropin_dx11 --frames 120 --warp --simulate-device-loss 60)
+    set_tests_properties(dropin_dx11_smoke PROPERTIES LABELS gpu TIMEOUT 120)
+endif()

@@ -9,6 +9,12 @@
 //   --device-loss                     with --screenshot: recreate the device and check the frame is unchanged
 //   --debug-shaders                   compile the HLSL at runtime (BackendOptions::debugShaders)
 //   --embedded-out <dir>              with --screenshot: also save the embedded-mode host targets there
+//   --compare golden.png              with --screenshot: compare the frame with a reference image; fails when
+//     [--tolerance 8]                 more than --max-diff-percent of the texels differ by more than
+//     [--max-diff-percent 0.5]        --tolerance in a channel; --diff writes |golden - frame| x 8
+//     [--diff diff.png]
+//   --strict-debug-layer              fail when the D3D11 debug layer reports warnings (or is missing)
+//   --scale <s>                       with --screenshot: render at this pixel scale instead of the DPI's
 #include "ideX/backends/dx11/DX11Backend.h"
 #include "ideX/backends/dx11/DX11SwapChain.h"
 #include "ideX/platform/win32/Win32Platform.h"
@@ -920,6 +926,38 @@ ImageDiff Compare(const Pixels& a, const Pixels& b, int threshold) {
     return d;
 }
 
+// Loads a PNG (any WIC format) as BGRA texels.
+bool LoadPng(const wchar_t* path, Pixels& out) {
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> converter;
+    UINT w = 0, h = 0;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->CreateDecoderFromFilename(path, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) ||
+        FAILED(decoder->GetFrame(0, &frame)) || FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                     WICBitmapPaletteTypeCustom)) ||
+        FAILED(converter->GetSize(&w, &h)))
+        return false;
+    out.w = (int)w;
+    out.h = (int)h;
+    out.data.resize(size_t(w) * h * 4);
+    return SUCCEEDED(converter->CopyPixels(nullptr, w * 4, (UINT)out.data.size(), out.data.data()));
+}
+
+// |a - b| per texel, amplified 8x (white = large difference), for looking at a failed comparison.
+Pixels DiffImage(const Pixels& a, const Pixels& b) {
+    Pixels d{a.w, a.h, std::vector<u8>(a.data.size(), 255)};
+    if (a.w != b.w || a.h != b.h) return d;
+    for (size_t i = 0; i < a.data.size(); i += 4) {
+        int m = 0;
+        for (int c = 0; c < 3; ++c) m = std::max(m, std::abs((int)a.data[i + c] - (int)b.data[i + c]));
+        d.data[i] = d.data[i + 1] = d.data[i + 2] = (u8)std::min(255, m * 8);
+    }
+    return d;
+}
+
 int DumpDebugMessages(ID3D11Device* dev) {
     ComPtr<ID3D11InfoQueue> q;
     if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&q)))) return -1;
@@ -1049,6 +1087,11 @@ int main(int argc, char** argv) {
     bool deviceLossTest = false;
     bool debugShaders = false;
     const char* embeddedOut = nullptr;
+    const char* golden = nullptr;   // reference PNG for --compare
+    const char* diffOut = nullptr;  // difference image when the comparison fails
+    int tolerance = 8;              // per-channel difference that still counts as equal
+    double maxDiffPercent = 0.5;    // share of texels allowed beyond the tolerance
+    bool strictDebugLayer = false;  // debug-layer warnings fail the run
     float scaleOverride = 0;
     std::vector<std::pair<Crop, std::string>> zooms;
     for (int i = 1; i < argc; ++i) {
@@ -1065,6 +1108,11 @@ int main(int argc, char** argv) {
             zooms.push_back({c, argv[i + 6]});
             i += 6;
         }
+        else if (!std::strcmp(argv[i], "--compare") && i + 1 < argc) golden = argv[++i];
+        else if (!std::strcmp(argv[i], "--tolerance") && i + 1 < argc) tolerance = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--max-diff-percent") && i + 1 < argc) maxDiffPercent = std::atof(argv[++i]);
+        else if (!std::strcmp(argv[i], "--diff") && i + 1 < argc) diffOut = argv[++i];
+        else if (!std::strcmp(argv[i], "--strict-debug-layer")) strictDebugLayer = true;
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -1176,6 +1224,23 @@ int main(int argc, char** argv) {
                             ? "saved"
                             : "FAILED");
         }
+        // Reference-image check (CI renders with --warp and compares with a committed golden PNG).
+        bool compareOk = true;
+        if (golden) {
+            Pixels actual, expected;
+            const bool loaded = ReadTarget(device.Get(), context.Get(), swapChain->RenderTargetView(), actual) &&
+                                LoadPng(win32::Utf8ToWide(golden).c_str(), expected);
+            const ImageDiff d = loaded ? Compare(expected, actual, tolerance) : ImageDiff{255, size_t(-1)};
+            const double percent = loaded ? 100.0 * double(d.differing) / double(std::max(actual.w * actual.h, 1)) : 100.0;
+            compareOk = loaded && expected.w == actual.w && expected.h == actual.h && percent <= maxDiffPercent;
+            std::printf("compare with %s: %s (max diff %d, %.3f%% texels > %d, allowed %.3f%%)\n", golden,
+                        !loaded ? "could not load" : compareOk ? "OK" : "FAILED", d.maxDiff, percent, tolerance,
+                        maxDiffPercent);
+            if (!compareOk && loaded && diffOut) {
+                const Pixels diff = DiffImage(expected, actual);
+                SavePng(win32::Utf8ToWide(diffOut).c_str(), diff.w, diff.h, diff.data.data(), UINT(diff.w * 4), Crop{});
+            }
+        }
         // Embedded mode: sRGB views on typeless resources are drawn through a UNORM alias; typed _SRGB
         // resources through an intermediate target. Both must store the same bytes (typed sRGB vs. the
         // typeless reference; MSAA resolves average differently in sRGB, so edges get a tolerance).
@@ -1248,7 +1313,11 @@ int main(int argc, char** argv) {
         }
         int warnings = DumpDebugMessages(device.Get());
         std::printf("D3D11 debug layer: %s\n", warnings < 0 ? "not available" : warnings == 0 ? "no warnings" : "see above");
-        return ok && lossOk && embeddedOk ? 0 : 2;
+        if (strictDebugLayer && warnings != 0) {
+            std::printf("--strict-debug-layer: %s\n", warnings < 0 ? "the debug layer is not installed" : "FAILED");
+            return 3;
+        }
+        return ok && lossOk && embeddedOk && compareOk ? 0 : 2;
     }
 
     MSG msg{};
