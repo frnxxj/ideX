@@ -33,7 +33,7 @@ cbuffer FrameConstants : register(b0)
 {
     float2 gInvTarget;        // 1 / render target size (device px)
     float  gPixelScale;       // DIP -> device px
-    float  gPad0;
+    uint   gTextureFlags;     // bit 0: the bound image texture has straight alpha (wrapped host view)
     float2 gBackdropOrigin;   // device px that maps to backdrop texel (0, 0)
     float2 gBackdropInvSize;  // 1 / backdrop texture size
     float2 gBackdropUvMin;    // valid backdrop region (texel centers)
@@ -56,8 +56,8 @@ struct Prim
 };
 
 StructuredBuffer<Prim> gPrims    : register(t0);
-Texture2D              gTexture  : register(t1);  // font atlas (R8) or image (RGBA8)
-Texture2D              gLut      : register(t2);  // gradient LUT 256x256
+Texture2D              gTexture  : register(t1);  // font atlas (R8) or image (RGBA8, premultiplied)
+Texture2D              gLut      : register(t2);  // gradient LUT 256x256 (premultiplied)
 Texture2D              gBackdrop : register(t3);  // blurred backdrop copy
 SamplerState           gLinear   : register(s0);  // linear, clamp
 
@@ -329,6 +329,7 @@ float4 EvalPaint(Prim p, float2 pos, float2 px)
         t = abs(g.x) + abs(g.y);
     t = saturate(t);
     float4 c = gLut.SampleLevel(gLinear, float2(t * (255.0 / 256.0) + 0.5 / 256.0, p.paintY.w), 0.0);
+    c.rgb = (c.a > 0.0) ? c.rgb / c.a : 0.0;  // filtered premultiplied, paint math is straight
     c.rgb += (Ign(px) - 0.5) * (p.paintX.w / 255.0);
     return c * p.color;
 }
@@ -354,6 +355,9 @@ float4 PSMain(PSInput i) : SV_Target
     float2 px = i.svpos.xy;       // device px
     // Local units per device pixel (fwidth of `local`), drives every SDF's anti-aliasing.
     float aa = max(0.5 * (length(ddx(l)) + length(ddy(l))), 1e-6);
+    // Image uv derivatives, taken before any branch or discard (mip selection).
+    float2 uvDx = ddx(i.uv);
+    float2 uvDy = ddy(i.uv);
 
     float clipCov = ClipCoverage(px, p, flags);
     float cov = 1.0;
@@ -422,12 +426,20 @@ float4 PSMain(PSInput i) : SV_Target
         float lum = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
         k = pow(saturate(cov), lerp(1.1, 0.8, lum)) * clipCov;
     }
-    else if (type == PRIM_IMAGE)
-    {
-        c *= gTexture.SampleLevel(gLinear, i.uv, 0.0);
-    }
 
     bool colored = (flags & FLAG_COLOR_NOISE) != 0;
+    if (type == PRIM_IMAGE)
+    {
+        // Premultiplied texels, filtered with mip selection; `c` (paint * vertex color) is a straight tint.
+        float4 s = gTexture.SampleGrad(gLinear, i.uv, uvDx, uvDy);
+        if (gTextureFlags & 1u)
+            s.rgb *= s.a;
+        float a = saturate(s.a * c.a) * k;
+        float3 rgb = s.rgb * c.rgb * (c.a * k);
+        if (p.params.w > 0.0)
+            rgb += (GrainNoise(pos, p.clipParams.z, p.clipParams.w, colored) - 0.5) * p.params.w * a;
+        return float4(clamp(rgb, 0.0, a), a);
+    }
     if (type == PRIM_NOISE)
     {
         c = float4(GrainNoise(pos, p.clipParams.z, p.clipParams.w, colored) * c.rgb, c.a * p.params.w);

@@ -51,9 +51,12 @@ bool ImplDX11_IsDeviceLost();
 void ImplDX11_InvalidateDeviceObjects();
 bool ImplDX11_CreateDeviceObjects(ID3D11Device* device = nullptr, ID3D11DeviceContext* deviceContext = nullptr);
 
-// Textures for DrawList::Image / ui::Image: upload pixels (straight alpha) or wrap a host SRV.
+// Textures for DrawList::Image / ui::Image. CreateTexture uploads RGBA8 pixels with straight alpha (as
+// image decoders deliver them); they are stored premultiplied with a full mip chain. WrapTexture uses a
+// host SRV as it is: pass `premultiplied` = true when its contents are premultiplied (recommended,
+// straight-alpha views can show dark fringes where transparent texels are black).
 TexturePtr ImplDX11_CreateTexture(int width, int height, const void* rgbaPixels);
-TexturePtr ImplDX11_WrapTexture(ID3D11ShaderResourceView* srv, int width, int height);
+TexturePtr ImplDX11_WrapTexture(ID3D11ShaderResourceView* srv, int width, int height, bool premultiplied = false);
 
 // Advanced access (valid between Init and Shutdown).
 dx11::Backend* ImplDX11_GetBackend();

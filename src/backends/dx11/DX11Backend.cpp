@@ -20,7 +20,7 @@ using Microsoft::WRL::ComPtr;
 
 constexpr int kMaxBlurLevels = 8;
 constexpr int kPoolGranularity = 64;  // pooled textures grow in steps to avoid churn during resizes
-
+constexpr u32 kTextureStraightAlpha = 1;
 void Log(const char* fmt, ...) {
     char buf[1024];
     va_list args;
@@ -36,7 +36,7 @@ int RoundUp(int v, int step) { return (v + step - 1) / step * step; }
 struct FrameConstants {
     float invTarget[2];
     float pixelScale;
-    float pad0;
+    u32 textureFlags;  // kTextureStraightAlpha: the bound image texture is a straight-alpha host view
     float backdropOrigin[2];
     float backdropInvSize[2];
     float backdropUvMin[2];
@@ -154,8 +154,10 @@ public:
         link_->textures.push_back(this);
     }
     // Wrapped host view (never recreated).
-    Texture(std::shared_ptr<DeviceLink> link, int w, int h, TextureFormat f, ComPtr<ID3D11ShaderResourceView> srv)
-        : link_(std::move(link)), w_(w), h_(h), format_(f), wrapped_(true), srv_(std::move(srv)) {
+    Texture(std::shared_ptr<DeviceLink> link, int w, int h, TextureFormat f, ComPtr<ID3D11ShaderResourceView> srv,
+            bool premultiplied)
+        : link_(std::move(link)), w_(w), h_(h), format_(f), wrapped_(true), straight_(!premultiplied),
+          srv_(std::move(srv)) {
         gen_ = link_->generation;
         link_->textures.push_back(this);
     }
@@ -168,6 +170,9 @@ public:
         Restore();
         return srv_.Get();
     }
+    // A wrapped host view with straight alpha (the shader premultiplies after filtering). Everything the
+    // backend uploads itself is stored premultiplied.
+    bool StraightAlpha() const { return straight_; }
 
     // First upload (`pixels` may be null: zeros).
     bool Init(const void* pixels, u32 rowPitch) {
@@ -182,13 +187,20 @@ public:
 
     void Update(int x, int y, int w, int h, const void* pixels, u32 rowPitch) {
         const size_t bpp = Bpp();
-        const u32 pitch = rowPitch ? rowPitch : (u32)(size_t(w) * bpp);
+        u32 pitch = rowPitch ? rowPitch : (u32)(size_t(w) * bpp);
         if (!cpu_.empty())
             CopyRows(cpu_.data() + (size_t(y) * w_ + x) * bpp, RowBytes(), pixels, pitch, size_t(w) * bpp, h);
         Restore();
         if (!tex_ || !link_->ctx) return;
+        std::vector<u8> premultiplied;
+        if (format_ == TextureFormat::RGBA8) {
+            premultiplied = Premultiply(pixels, pitch, w, h);
+            pixels = premultiplied.data();
+            pitch = (u32)(size_t(w) * 4);
+        }
         D3D11_BOX box{(UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1};
         link_->ctx->UpdateSubresource(tex_.Get(), 0, &box, pixels, pitch, 0);
+        if (mipped_) link_->ctx->GenerateMips(srv_.Get());
     }
 
     // Drops the GPU copy (device objects invalidated). Wrapped views are gone for good.
@@ -206,6 +218,24 @@ private:
             std::memcpy(dst + size_t(r) * dstPitch, static_cast<const u8*>(src) + size_t(r) * srcPitch, rowBytes);
     }
 
+    // Straight -> premultiplied RGBA8 (tightly packed result). Filtering and mip generation then weight
+    // each texel by its alpha, so transparent (usually black) texels do not darken visible edges.
+    static std::vector<u8> Premultiply(const void* src, size_t srcPitch, int w, int h) {
+        std::vector<u8> out(size_t(w) * h * 4);
+        for (int y = 0; y < h; ++y) {
+            const u8* s = static_cast<const u8*>(src) + size_t(y) * srcPitch;
+            u8* d = &out[size_t(y) * w * 4];
+            for (int x = 0; x < w; ++x, s += 4, d += 4) {
+                const u32 a = s[3];
+                d[0] = (u8)((s[0] * a + 127) / 255);
+                d[1] = (u8)((s[1] * a + 127) / 255);
+                d[2] = (u8)((s[2] * a + 127) / 255);
+                d[3] = (u8)a;
+            }
+        }
+        return out;
+    }
+
     // Recreates the GPU copy after the backend moved to a new device generation.
     void Restore() const {
         if (wrapped_ || gen_ == link_->generation || !link_->device || link_->lost) return;
@@ -213,33 +243,45 @@ private:
         Create(cpu_.empty() ? nullptr : cpu_.data(), (u32)RowBytes());
     }
 
+    // Static RGBA8 textures (images) get a full mip chain so they stay smooth when drawn smaller.
+    bool CreateMips() const { return format_ == TextureFormat::RGBA8 && !dynamic_ && (w_ > 1 || h_ > 1); }
+
     bool Create(const void* pixels, u32 rowPitch) const {
         tex_.Reset();
         srv_.Reset();
-        if (!link_->device) return false;
+        mipped_ = false;
+        if (!link_->device || !link_->ctx) return false;
+        const bool mips = CreateMips();
         D3D11_TEXTURE2D_DESC td{};
         td.Width = (UINT)w_;
         td.Height = (UINT)h_;
-        td.MipLevels = 1;
+        td.MipLevels = mips ? 0u : 1u;  // 0: the whole chain
         td.ArraySize = 1;
         td.Format = format_ == TextureFormat::R8 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
         td.SampleDesc.Count = 1;
         td.Usage = D3D11_USAGE_DEFAULT;  // partial updates go through UpdateSubresource
-        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (mips ? D3D11_BIND_RENDER_TARGET : 0u);
+        td.MiscFlags = mips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0u;
 
-        // Without pixels start from zeros (D3D does not promise cleared memory).
-        std::vector<u8> zeros;
-        D3D11_SUBRESOURCE_DATA init{};
-        if (pixels) {
-            init.pSysMem = pixels;
-            init.SysMemPitch = rowPitch ? rowPitch : (UINT)RowBytes();
+        // Without pixels start from zeros (D3D does not promise cleared memory). RGBA8 is stored premultiplied.
+        std::vector<u8> data;
+        UINT pitch = (UINT)RowBytes();
+        if (!pixels) {
+            data.assign(RowBytes() * (size_t)h_, 0);
+        } else if (format_ == TextureFormat::RGBA8) {
+            data = Premultiply(pixels, rowPitch ? rowPitch : RowBytes(), w_, h_);
         } else {
-            zeros.assign(RowBytes() * (size_t)h_, 0);
-            init.pSysMem = zeros.data();
-            init.SysMemPitch = (UINT)RowBytes();
+            pitch = rowPitch ? rowPitch : (UINT)RowBytes();
         }
-        HRESULT hr = link_->device->CreateTexture2D(&td, &init, &tex_);
+        const void* first = data.empty() ? pixels : data.data();
+        D3D11_SUBRESOURCE_DATA init{first, pitch, 0};
+        HRESULT hr = link_->device->CreateTexture2D(&td, mips ? nullptr : &init, &tex_);
         if (SUCCEEDED(hr)) hr = link_->device->CreateShaderResourceView(tex_.Get(), nullptr, &srv_);
+        if (SUCCEEDED(hr) && mips) {
+            link_->ctx->UpdateSubresource(tex_.Get(), 0, nullptr, first, pitch, 0);
+            link_->ctx->GenerateMips(srv_.Get());
+            mipped_ = true;
+        }
         if (FAILED(hr)) {
             Log("[ideX dx11] CreateTexture %dx%d failed (0x%08X)\n", w_, h_, (unsigned)hr);
             if (IsDeviceLostHr(hr) || FAILED(link_->device->GetDeviceRemovedReason())) link_->lost = true;
@@ -255,6 +297,8 @@ private:
     TextureFormat format_;
     bool dynamic_ = false;
     bool wrapped_ = false;
+    bool straight_ = false;                // wrapped view with straight alpha
+    mutable bool mipped_ = false;          // tex_ has a generated mip chain
     mutable ComPtr<ID3D11Texture2D> tex_;  // null for wrapped views
     mutable ComPtr<ID3D11ShaderResourceView> srv_;
     mutable u64 gen_ = 0;                  // DeviceLink generation of tex_ / srv_
@@ -1064,9 +1108,11 @@ ID3D11Device* Backend::Device() const { return impl_->device.Get(); }
 ID3D11DeviceContext* Backend::Context() const { return impl_->ctx.Get(); }
 const Backend::Stats& Backend::LastStats() const { return impl_->stats; }
 
-TexturePtr Backend::WrapTexture(ID3D11ShaderResourceView* srv, int width, int height, TextureFormat format) {
+TexturePtr Backend::WrapTexture(ID3D11ShaderResourceView* srv, int width, int height, TextureFormat format,
+                                bool premultiplied) {
     if (!srv) return nullptr;
-    return std::make_shared<Texture>(impl_->link, width, height, format, ComPtr<ID3D11ShaderResourceView>(srv));
+    return std::make_shared<Texture>(impl_->link, width, height, format, ComPtr<ID3D11ShaderResourceView>(srv),
+                                     premultiplied);
 }
 
 TexturePtr Backend::CreateTexture(const TextureDesc& desc, const void* pixels, u32 rowPitch) {
@@ -1164,6 +1210,12 @@ void Backend::Execute(const RenderFrame& frame) {
                 if (tex != boundTexture) {
                     m.ctx->PSSetShaderResources(1, 1, &tex);
                     boundTexture = tex;
+                }
+                const u32 texFlags =
+                    cmd.texture && static_cast<const Texture*>(cmd.texture)->StraightAlpha() ? kTextureStraightAlpha : 0u;
+                if (texFlags != m.frameConsts.textureFlags) {
+                    m.frameConsts.textureFlags = texFlags;
+                    m.WriteCB(m.frameCB.Get(), m.frameConsts);
                 }
                 m.ctx->DrawIndexed(cmd.indexCount, cmd.indexOffset, 0);
                 m.stats.drawCalls++;
