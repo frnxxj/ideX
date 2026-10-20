@@ -17,6 +17,10 @@ endif()
 
 include(cmake/Dependencies.cmake)
 
+# Drop-in build: src/ideX*.cpp must #include every src/**/*.cpp (fails the configure step otherwise).
+set(IDEX_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+include(cmake/CheckUnityFiles.cmake)
+
 # ---------------------------------------------------------------------------
 # Core library: platform/backend independent
 # ---------------------------------------------------------------------------
@@ -81,6 +85,8 @@ option(IDEX_BUILD_TESTS "Build ideX unit tests" ON)
 if(IDEX_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)
     enable_testing()
     add_subdirectory(tests)
+    add_test(NAME ideX_unity_files
+             COMMAND ${CMAKE_COMMAND} -DIDEX_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckUnityFiles.cmake)
     if(IDEX_BACKEND_DX11)
         # The committed shader bytecode must match the .hlsl files (it is what drop-in builds use).
         add_test(NAME ideX_shader_bytecode
