@@ -46,3 +46,11 @@ if(MSVC)
         add_test(NAME ideX_${suite}_tests_nortti COMMAND ideX_${suite}_tests_nortti)
     endforeach()
 endif()
+
+# UI Automation provider: a real window on a UI thread, walked and driven by an IUIAutomation client.
+if(IDEX_PLATFORM_WIN32)
+    add_executable(ideX_uia_tests UiaTests.cpp TestRunner.h)
+    target_link_libraries(ideX_uia_tests PRIVATE ideX)
+    target_compile_options(ideX_uia_tests PRIVATE ${IDEX_ANIM_TEST_FLAGS})
+    add_test(NAME ideX_uia_tests COMMAND ideX_uia_tests)
+endif()

@@ -368,6 +368,84 @@ TEST(Widget_TypeTags) {
     CHECK(Button::StaticWidgetType() != FancyButton::StaticWidgetType());
 }
 
+// Directional focus navigation (arrow keys) and Enter / Space activation.
+TEST(Focus_DirectionalNavigation) {
+    Fixture f({600.0f, 400.0f});
+    // 3 x 2 grid of buttons, plus a slider (consumes Left / Right) and a single-line text box below.
+    Button* grid[2][3] = {};
+    int clicks[2][3] = {};
+    for (int r = 0; r < 2; ++r) {
+        auto* row = f.root->Add<Widget>();
+        row->layout.Row().Gap(20.0f);
+        for (int c = 0; c < 3; ++c) {
+            grid[r][c] = row->Add<Button>("b" + std::to_string(r) + std::to_string(c));
+            grid[r][c]->layout.width = 100;
+            int* counter = &clicks[r][c];
+            grid[r][c]->onClick = [counter] { ++*counter; };
+        }
+    }
+    auto* slider = f.root->Add<Slider>(0.0f, 10.0f, 5.0f);
+    slider->step = 1.0f;
+    auto* field = f.root->Add<TextBox>("text");
+    f.Frame();
+
+    // Nothing focused: arrows do nothing (they may belong to the application).
+    f.Key(Key::Right);
+    CHECK(f.ctx.Focused() == nullptr);
+    CHECK(f.ctx.MoveFocus(Context::FocusDirection::Right));  // the API starts at the first widget
+    CHECK(f.ctx.Focused() == grid[0][0]);
+    CHECK(grid[0][0]->IsFocusVisible());
+    f.Key(Key::Right);
+    CHECK(f.ctx.Focused() == grid[0][1]);
+    f.Key(Key::Right);
+    CHECK(f.ctx.Focused() == grid[0][2]);
+    f.Key(Key::Right);  // nothing further right: stays
+    CHECK(f.ctx.Focused() == grid[0][2]);
+    f.Key(Key::Down);   // straight below
+    CHECK(f.ctx.Focused() == grid[1][2]);
+    f.Key(Key::Left);
+    CHECK(f.ctx.Focused() == grid[1][1]);
+    f.Key(Key::Up);
+    CHECK(f.ctx.Focused() == grid[0][1]);
+    // Activation: Enter and Space click the focused widget.
+    f.Key(Key::Enter);
+    f.Key(Key::Space);
+    CHECK(clicks[0][1] == 2);
+    // Down from the bottom row reaches the slider; the slider uses Left / Right itself.
+    f.Key(Key::Down);
+    f.Key(Key::Down);
+    CHECK(f.ctx.Focused() == slider);
+    f.Key(Key::Right);
+    CHECK(f.ctx.Focused() == slider && slider->Value() == 6.0f);
+    // Up / Down are used by the slider too; a single-line text box leaves them free.
+    field->Focus();
+    f.Key(Key::Up);
+    CHECK(f.ctx.Focused() != field);
+    // Shift / Ctrl + arrows never navigate.
+    grid[0][0]->Focus();
+    f.Key(Key::Right, Shift());
+    f.Key(Key::Right, Ctrl());
+    CHECK(f.ctx.Focused() == grid[0][0]);
+    // Invisible and disabled widgets are skipped.
+    grid[0][1]->enabled = false;
+    f.Key(Key::Right);
+    CHECK(f.ctx.Focused() == grid[0][2]);
+    grid[0][1]->enabled = true;
+    // An open dialog scopes the navigation.
+    auto* dlg = f.ctx.Overlay()->Add<Dialog>("Scoped");
+    Button* ok = dlg->AddButton("OK");
+    Button* cancel = dlg->AddButton("Cancel");
+    dlg->Show();
+    f.Settle(0.5f);
+    CHECK(f.ctx.Focused() == ok);
+    f.Key(Key::Right);
+    CHECK(f.ctx.Focused() == cancel);
+    f.Key(Key::Up);  // nothing above inside the dialog: stays inside
+    CHECK(f.ctx.Focused() == cancel);
+    f.Key(Key::Escape);
+    f.Settle(0.5f);
+}
+
 TEST(Tree_DeferredRemoval) {
     Fixture f;
     auto* list = f.root->Add<Widget>();

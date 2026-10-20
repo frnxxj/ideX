@@ -29,6 +29,16 @@ public:
     bool OnMouseDown(const MouseEvent& e) override;
     void OnClick(const MouseEvent& e) override;
     bool OnKeyDown(const KeyEvent& e) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::RadioButton; }
+    std::string GetAccessibleName() const override { return accessibleName.empty() ? text : accessibleName; }
+    bool GetAccessibleToggle(AccessibleToggle& s) const override {
+        s = IsChecked() ? AccessibleToggle::On : AccessibleToggle::Off;
+        return true;
+    }
+    bool AccessibleInvoke() override {
+        Select();
+        return true;
+    }
 
 private:
     ControlState state_;

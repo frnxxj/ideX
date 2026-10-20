@@ -22,6 +22,11 @@ public:
 
     float Value() const { return value_; }
     void SetValue(float v);
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::ProgressBar; }
+    bool GetAccessibleRange(AccessibleRange& r) const override {
+        r = {indeterminate ? 0.0 : double(value_), 0.0, 1.0, 0.0, 0.0};
+        return true;
+    }
 
     void OnUpdate(float dt) override;
     Vec2 OnMeasure(Vec2 available) override;

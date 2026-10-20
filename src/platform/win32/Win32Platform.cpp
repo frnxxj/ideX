@@ -1,4 +1,5 @@
 #include "ideX/platform/win32/Win32Platform.h"
+#include "ideX/platform/win32/Win32Accessibility.h"
 
 #ifndef UNICODE
 #define UNICODE  // IDC_* / IDI_* as wide resource ids
@@ -476,6 +477,12 @@ LRESULT Window::Impl::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (owner->onMessage(msg, wp, lp, result)) return result;
     }
 
+    if (sink && msg == WM_GETOBJECT) {
+        if (ui::Context* ctx = sink->UiContext()) {
+            LResult r = 0;
+            if (HandleAccessibilityMessage(*ctx, hwnd, msg, wp, lp, r)) return r;
+        }
+    }
     if (sink) {
         LResult imeResult = 0;
         if (HandleImeMessage(*sink, hwnd, msg, wp, lp, imeResult)) return imeResult;
@@ -493,6 +500,7 @@ LRESULT Window::Impl::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (desc.quitOnClose) PostQuitMessage(0);
         return 0;
     case WM_NCDESTROY:
+        ShutdownAccessibility(hwnd);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         hwnd = nullptr;
         return DefWindowProcW(nullptr, msg, wp, lp);

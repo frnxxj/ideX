@@ -212,6 +212,25 @@ bool Widget::OnKeyDown(const KeyEvent& e) {
 }
 
 // ===========================================================================
+// Accessibility defaults
+// ===========================================================================
+AccessibleRole Widget::GetAccessibleRole() const {
+    if (focusable && onClick) return AccessibleRole::Button;
+    if (!accessibleName.empty()) return AccessibleRole::Group;
+    return AccessibleRole::None;
+}
+
+std::string Widget::GetAccessibleName() const { return accessibleName.empty() ? tooltip : accessibleName; }
+
+bool Widget::AccessibleInvoke() {
+    if (!onClick && GetAccessibleRole() != AccessibleRole::Button) return false;
+    MouseEvent e;
+    e.pos = bounds_.Center();
+    OnClick(e);
+    return true;
+}
+
+// ===========================================================================
 // Layout
 // ===========================================================================
 namespace {

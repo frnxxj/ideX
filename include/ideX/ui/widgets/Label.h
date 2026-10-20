@@ -33,6 +33,8 @@ public:
     void OnUpdate(float dt) override;
     Vec2 OnMeasure(Vec2 available) override;
     void OnPaint(DrawList& dl) override;
+    AccessibleRole GetAccessibleRole() const override { return text.empty() ? AccessibleRole::None : AccessibleRole::Text; }
+    std::string GetAccessibleName() const override { return accessibleName.empty() ? text : accessibleName; }
 
 private:
     Animated<Color> color_{Colors::Transparent};

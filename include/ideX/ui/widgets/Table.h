@@ -69,6 +69,7 @@ public:
     void OnHeaderMouseUp() override;
     void OnUpdate(float dt) override;
     bool OnKeyDown(const KeyEvent& e) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Table; }
 
 private:
     void EnsureOrder();

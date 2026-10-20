@@ -49,6 +49,8 @@ public:
     void OnPaint(DrawList& dl) override;
     bool OnMouseDown(const MouseEvent& e) override;
     bool PaintsBackdrop() const override { return backdropBlur > 0.0f; }
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Dialog; }
+    std::string GetAccessibleName() const override;
 
 private:
     Panel* card_ = nullptr;

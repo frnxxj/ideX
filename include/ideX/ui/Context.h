@@ -15,6 +15,15 @@ namespace ideX::ui {
 class Popup;
 class Tooltip;
 
+// Observes a Context (accessibility bridges, inspectors). Callbacks run on the UI thread.
+class ContextObserver {
+public:
+    virtual ~ContextObserver() = default;
+    virtual void OnWidgetDestroyed(Widget* /*w*/) {}
+    virtual void OnFocusChanged(Widget* /*focused*/) {}  // nullptr = nothing focused
+    virtual void OnContextDestroyed() {}                  // stop using the context
+};
+
 // ---------------------------------------------------------------------------
 // Context: owns a UI tree and connects it to a platform and a renderer.
 //
@@ -87,6 +96,14 @@ public:
     bool IsFocusVisible() const { return focusVisible_; }
     // Moves focus to the next / previous focusable widget (Tab / Shift+Tab).
     void FocusNext(bool backwards = false);
+    // Directional (spatial) navigation: focuses the nearest focusable widget in that direction,
+    // inside the topmost open popup when it has focusable content. Arrow keys that the focused
+    // widget does not handle call it; gamepad / remote input can call it directly.
+    // Returns false when there is nothing in that direction.
+    enum class FocusDirection : u8 { Left, Right, Up, Down };
+    bool MoveFocus(FocusDirection direction);
+    // Activates the focused widget like a click (Enter / Space fallback). False when nothing is focused.
+    bool ActivateFocused();
     // Routes all mouse events to `w` until released (set automatically on mouse down).
     void CaptureMouse(Widget* w);
     void ReleaseMouse();
@@ -103,6 +120,9 @@ public:
     void RegisterPopup(Popup* popup);
     void UnregisterPopup(Popup* popup);
     void CloseAllPopups();
+
+    void AddObserver(ContextObserver* observer);
+    void RemoveObserver(ContextObserver* observer);
 
     Animator& GetAnimator() { return animator_; }
     double Time() const;     // seconds (platform clock when available)
@@ -171,6 +191,13 @@ private:
     double time_ = 0.0;
     u64 frame_ = 0;
     int groupLayers_ = 0;
+    // Its destructor tells the observers that the context is gone (runs after ~Context reset the tree).
+    struct ObserverList {
+        std::vector<ContextObserver*> list;
+        ~ObserverList() {
+            for (ContextObserver* o : std::vector<ContextObserver*>(list)) o->OnContextDestroyed();
+        }
+    } observers_;
 };
 
 } // namespace ideX::ui

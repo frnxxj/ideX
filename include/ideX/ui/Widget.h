@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Accessibility.h"
 #include "Layout.h"
 #include "Style.h"
 #include "Theme.h"
@@ -170,6 +171,8 @@ public:
     std::string tooltip;
     // Opened on right click (and Shift+F10 while focused) over this widget or its descendants.
     std::shared_ptr<Menu> contextMenu;
+    // Name read by screen readers (empty = the role-specific text, e.g. a button label, or the tooltip).
+    std::string accessibleName;
 
     // Visual-only properties (do not affect layout).
     float opacity = 1.0f;
@@ -273,6 +276,22 @@ public:
     virtual void OnFocusChanged(bool /*focused*/) {}
     // A descendant received keyboard focus (scroll views bring it into view).
     virtual void OnDescendantFocused(Widget* /*w*/) {}
+
+    // --- Accessibility (screen readers, UI Automation; see ui/Accessibility.h) ------------
+    // Default role: Button for focusable widgets with onClick, Group when accessibleName is set.
+    virtual AccessibleRole GetAccessibleRole() const;
+    // Default: accessibleName, else the tooltip.
+    virtual std::string GetAccessibleName() const;
+    virtual bool GetAccessibleToggle(AccessibleToggle& /*state*/) const { return false; }
+    virtual bool AccessibleToggleNext() { return false; }  // Toggle pattern
+    virtual bool GetAccessibleValue(std::string& /*value*/) const { return false; }
+    virtual bool SetAccessibleValue(std::string_view /*value*/) { return false; }
+    virtual bool IsAccessibleValueReadOnly() const { return true; }
+    virtual bool IsAccessiblePassword() const { return false; }
+    virtual bool GetAccessibleRange(AccessibleRange& /*range*/) const { return false; }
+    virtual bool SetAccessibleRangeValue(double /*value*/) { return false; }
+    // Invoke pattern; default: OnClick when onClick is set or the role is Button.
+    virtual bool AccessibleInvoke();
     virtual void OnAttached() {}   // now part of a Context's tree
     virtual void OnDetached() {}
 

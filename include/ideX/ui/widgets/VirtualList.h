@@ -75,6 +75,11 @@ public:
     bool OnMouseWheel(const MouseEvent& e) override;
     void OnMouseLeave() override;
     bool OnKeyDown(const KeyEvent& e) override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::List; }
+    bool GetAccessibleValue(std::string& value) const override {  // the selected row
+        value = selected_ >= 0 ? RowText(size_t(selected_)) : std::string();
+        return true;
+    }
 
 protected:
     void ClampScroll();

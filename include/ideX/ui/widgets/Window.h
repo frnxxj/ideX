@@ -42,6 +42,8 @@ public:
     bool OnMouseMove(const MouseEvent& e) override;
     bool OnMouseUp(const MouseEvent& e) override;
     float ChildClipRadius() const override;
+    AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Window; }
+    std::string GetAccessibleName() const override { return accessibleName.empty() ? title : accessibleName; }
     bool PaintsBackdrop() const override { return style.IsEmpty() ? glass : style.backdropBlur > 0.0f; }
 
     static constexpr float kTitleHeight = 38.0f;
