@@ -8,6 +8,9 @@ The first target is **Direct3D 11 + Win32**. The core is platform-independent: r
 through the `IRenderBackend` contract, so DX12, Vulkan, OpenGL, Linux and macOS can be added as new
 backends without touching UI code.
 
+Documentation: this README (building, integration, examples), the [API overview](docs/API.md) (every
+module and where its reference header is) and the [changelog](CHANGELOG.md).
+
 ![backend_test: primitives, gradients, shadows, text, noise, backdrop blur and blend modes](docs/images/backend_test.png)
 
 ## Features

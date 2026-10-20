@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to ideX. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and versions follow [Semantic Versioning](https://semver.org/) (before 1.0 the API may change in minor
+versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeLists.txt`).
+
+## [Unreleased]
+
+### Added
+- Direct3D 11 device-loss recovery: `dx11::Backend::IsDeviceLost()`, `InvalidateDeviceObjects()`,
+  `CreateDeviceObjects()`; `Renderer::InvalidateDeviceObjects()`; `ImplDX11_IsDeviceLost()`,
+  `ImplDX11_InvalidateDeviceObjects()`, `ImplDX11_CreateDeviceObjects()`. Textures made by the backend keep a
+  CPU copy and survive. `Application` recreates its device and swap chain instead of quitting
+  (`Application::SimulateDeviceLoss()` for testing).
+- `dx11::DeviceOptions::forceWarp`; `Backend::Stats::layerTextureBytes`.
+- `WrapTexture(..., premultiplied)` / `ImplDX11_WrapTexture(..., premultiplied)` for premultiplied host views.
+- backend_test: `--warp`, `--device-loss`, `--debug-shaders`, `--embedded-out <dir>`, typed-sRGB host target
+  checks, scaled-image and nested-layer cases. dropin_dx11: `--warp`, `--simulate-device-loss N`,
+  `--screenshot file.png`.
+- CMake checks: the configure step fails when a `src/**/*.cpp` is missing from the drop-in unity files
+  (`ideX_unity_files` test); `ideX_shader_bytecode` fails when the committed shader bytecode is stale.
+- GitHub Actions CI, `.gitattributes`, this changelog and the [API overview](docs/API.md).
+
+### Changed
+- DX11 shaders are compiled at build time with fxc into the committed
+  `src/backends/dx11/shaders/dx11_shaders_bytecode.inl`; `d3dcompiler_47.dll` is no longer linked and is
+  loaded only for `BackendOptions::debugShaders`. Start-up to the first frame went from ~0.37 s to ~0.20 s.
+- RGBA8 textures are stored premultiplied and images get mipmaps: no dark fringes at transparent edges,
+  no shimmering when drawn small.
+- Layer render targets are sized to the layer's region and pooled by size instead of covering the whole
+  target per nesting depth (backend_test at 3840x2700: 80.6 MB -> 1.8 MB).
+- Host render targets typed `_SRGB` are rendered through an intermediate UNORM target (colors were
+  encoded twice).
+
+## [0.1.0] - not tagged yet
+
+First version: DrawList with SDF shapes, gradients, shadows, backdrop blur, layers and blend modes;
+FreeType text; SVG; animation engine; retained UI toolkit; Win32 platform layer; Direct3D 11 backend;
+ImGui-style drop-in integration and `ideX::Application`.
