@@ -31,6 +31,7 @@ struct AppDesc {
     Color clearColor = Color::Hex(0x111114);
     bool loadSystemFonts = true;  // Segoe UI (+ icon / symbol fallbacks) becomes Font::Default()
     bool debugDevice = false;     // D3D11 debug layer when installed
+    bool acceptDrops = true;      // files / text dragged from other applications reach the UI (ui/DragDrop.h)
     float maxDeltaTime = 0.1f;    // dt clamp in seconds (breakpoints, stalls)
 };
 

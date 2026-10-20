@@ -115,6 +115,24 @@ public:
     // Deepest widget under `screenPos` (overlay first), or nullptr.
     Widget* HitTest(Vec2 screenPos);
 
+    // --- Drag and drop (see ui/DragDrop.h) ---------------------------------------------------
+    bool IsDragging() const { return drag_.active; }
+    // The data being dragged (inside the UI or from another application), or nullptr.
+    const DragData* CurrentDrag() const { return drag_.active ? &drag_.data : nullptr; }
+    Widget* DropTarget() const { return drag_.target; }
+    DropEffect CurrentDropEffect() const { return drag_.effect; }
+    // Starts dragging `data` from `source` now (usually automatic: Widget::onDragStart). The left button
+    // should be held: the drop happens on its release. Cancels a drag in progress.
+    void BeginDrag(Widget* source, DragData data);
+    // Ends a drag inside the UI without a drop (Escape does this).
+    void CancelDrag();
+    // Drags from other applications (called by the platform layer; positions in DIPs). Each returns the
+    // effect the target under `pos` accepts (None = no target).
+    DropEffect OnExternalDragEnter(const ExternalDragData& data, Vec2 pos, KeyMods mods);
+    DropEffect OnExternalDragOver(Vec2 pos, KeyMods mods);
+    void OnExternalDragLeave();
+    DropEffect OnExternalDrop(Vec2 pos, KeyMods mods);
+
     // --- Popups -------------------------------------------------------------------------------
     // Popups are children of Overlay(); opened ones close on outside clicks / Escape.
     void RegisterPopup(Popup* popup);
@@ -149,6 +167,10 @@ private:
     bool ClosePopupsOutside(Vec2 pos);
     void CollectFocusable(Widget* w, std::vector<Widget*>& out);
     void SetPressed(Widget* w);
+    void TryStartDrag();
+    void UpdateDropTarget();
+    DropEffect FinishDrag(bool drop);
+    void PaintDragFeedback(DrawList& dl);
 
     std::unique_ptr<Widget> root_;
     std::unique_ptr<Widget> overlay_;
@@ -178,6 +200,19 @@ private:
     std::vector<Popup*> popups_;             // open order
     std::vector<Widget*> removals_;
     std::vector<Widget*> focusScratch_;
+
+    // Drag and drop.
+    struct DragState {
+        bool active = false;
+        bool external = false;    // from another application
+        DragData data;
+        Widget* target = nullptr;
+        DropEffect effect = DropEffect::None;
+        Vec2 pos;                 // cursor, screen DIPs
+        Vec2 grab;                // cursor relative to the source's screen bounds when the drag started
+    } drag_;
+    Widget* dragPress_ = nullptr;  // pressed widget that may start a drag once the mouse moves far enough
+    Vec2 dragPressPos_;
 
     // Tooltip state.
     Widget* tooltipSource_ = nullptr;

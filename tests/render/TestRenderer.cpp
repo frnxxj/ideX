@@ -2,6 +2,7 @@
 
 #include "TestFonts.h"
 #include "ideX/render/Renderer.h"
+#include "ideX/render/Texture.h"
 #include "render/FontSystem.h"
 
 using namespace ideX;
@@ -10,6 +11,7 @@ namespace {
 
 struct MockTexture : ITexture {
     TextureDesc desc;
+    u32 firstTexel = 0;  // RGBA8: the first pixel it was created with
     explicit MockTexture(const TextureDesc& d) : desc(d) {}
     int Width() const override { return desc.width; }
     int Height() const override { return desc.height; }
@@ -34,9 +36,11 @@ struct MockBackend : IRenderBackend {
     int executed = 0;
 
     const char* Name() const override { return "mock"; }
-    TexturePtr CreateTexture(const TextureDesc& d, const void*, u32) override {
-        created.push_back(std::make_shared<MockTexture>(d));
-        return created.back();
+    TexturePtr CreateTexture(const TextureDesc& d, const void* pixels, u32) override {
+        auto t = std::make_shared<MockTexture>(d);
+        if (pixels && d.format == TextureFormat::RGBA8) t->firstTexel = *static_cast<const u32*>(pixels);
+        created.push_back(t);
+        return t;
     }
     void UpdateTexture(ITexture* t, int x, int y, int w, int h, const void* pixels, u32) override {
         u32 first = 0;
@@ -268,4 +272,79 @@ TEST(RendererAtlasUploadsPerRenderer) {
     c.Render(dl, 10, 10, 1.0f);
     REQUIRE(c.FontAtlas() != nullptr);
     CHECK(c.FontAtlas()->Width() == FontSystem::Get().AtlasSize());
+}
+
+TEST(RendererUploadsCpuTextures) {
+    const u32 red = 0xFF0000FFu, blue = 0xFFFF0000u;  // RGBA8 in memory order: r first
+    const u32 pixels[4] = {red, red, red, red};
+    auto tex = Texture::FromPixels(2, 2, pixels);
+    REQUIRE(tex != nullptr);
+    CHECK(tex->Width() == 2 && tex->Height() == 2 && tex->AsTexture() == tex.get());
+
+    MockBackend backend;
+    Renderer renderer(backend);
+    DrawList dl;
+    dl.FillRect({0, 0, 4, 4}, Colors::Red);
+    dl.Image(tex.get(), {10, 10, 20, 20});
+    renderer.Render(dl, 100, 100, 1.0f);
+
+    // One GPU copy, made without a backend CPU copy (the Texture keeps the pixels), drawn in its place.
+    MockTexture* copy = nullptr;
+    for (const TexturePtr& t : backend.created) {
+        auto* m = static_cast<MockTexture*>(t.get());
+        if (m->desc.width == 2 && m->desc.height == 2) copy = m;
+    }
+    REQUIRE(copy != nullptr);
+    CHECK(!copy->desc.keepCpuCopy && !copy->desc.dynamic && copy->desc.format == TextureFormat::RGBA8);
+    CHECK(copy->firstTexel == red);
+    bool drawn = false;
+    for (const DrawCmd& c : backend.cmds) {
+        CHECK(c.texture == nullptr || c.texture->AsTexture() == nullptr);  // no CPU texture reaches the backend
+        drawn |= c.texture == copy;
+    }
+    CHECK(drawn);
+    CHECK(renderer.LastStats().texturesUploaded == 1 && renderer.LastStats().textureCopies == 1);
+    bool listUntouched = false;  // the DrawList itself still refers to the Texture
+    for (const DrawCmd& c : dl.Cmds()) listUntouched |= c.texture == tex.get();
+    CHECK(listUntouched);
+
+    // Next frame: cached. SetImage: uploaded again with the new pixels.
+    const size_t createdBefore = backend.created.size();
+    renderer.Render(dl, 100, 100, 1.0f);
+    CHECK(backend.created.size() == createdBefore && renderer.LastStats().texturesUploaded == 0);
+    const u32 bluePixels[4] = {blue, blue, blue, blue};
+    tex->SetImage(ImageData::FromPixels(2, 2, bluePixels));
+    renderer.Render(dl, 100, 100, 1.0f);
+    REQUIRE(backend.created.size() == createdBefore + 1);
+    CHECK(static_cast<MockTexture*>(backend.created.back().get())->firstTexel == blue);
+
+    // Device loss: the copies are dropped and made again from the Texture.
+    renderer.InvalidateDeviceObjects();
+    renderer.Render(dl, 100, 100, 1.0f);
+    CHECK(renderer.LastStats().texturesUploaded == 1);
+
+    // A second renderer makes its own copy; destroying the Texture frees the copies of both.
+    MockBackend backend2;
+    Renderer renderer2(backend2);
+    renderer2.Render(dl, 100, 100, 1.0f);
+    CHECK(renderer2.LastStats().textureCopies == 1);
+    tex.reset();
+    DrawList plain;
+    plain.FillRect({0, 0, 4, 4}, Colors::Red);
+    renderer.Render(plain, 100, 100, 1.0f);
+    renderer2.Render(plain, 100, 100, 1.0f);
+    CHECK(renderer.LastStats().textureCopies == 0 && renderer2.LastStats().textureCopies == 0);
+}
+
+TEST(TextureRejectsEmptyImages) {
+    CHECK(Texture::FromPixels(0, 4, nullptr) == nullptr);
+    CHECK(Texture::FromImage(ImageData{}) == nullptr);
+    const u32 px = 0xFFFFFFFFu;
+    auto a = Texture::FromPixels(1, 1, &px);
+    auto b = Texture::FromPixels(1, 1, &px);
+    REQUIRE(a && b);
+    CHECK(a->Id() != b->Id());
+    const u64 v = a->Version();
+    a->SetImage(ImageData{});  // ignored
+    CHECK(a->Version() == v && a->Width() == 1);
 }

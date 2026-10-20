@@ -21,6 +21,7 @@
 #include "render/Svg.cpp"
 #include "render/Tessellator.cpp"
 #include "render/TextShaping.cpp"
+#include "render/Texture.cpp"
 #include "anim/Animator.cpp"
 #include "anim/Easing.cpp"
 #include "anim/Spring.cpp"
@@ -56,3 +57,6 @@
 #include "ui/widgets/TreeView.cpp"
 #include "ui/widgets/VirtualList.cpp"
 #include "ui/widgets/Window.cpp"
+
+// Image decoding (WIC) includes <windows.h>: keep it last so its macros reach nothing else.
+#include "render/ImageCodec.cpp"

@@ -188,6 +188,12 @@ void Context::WidgetDestroyed(Widget* w) {
     if (tooltipSource_ == w) tooltipSource_ = nullptr;
     if (tooltipSuppressedFor_ == w) tooltipSuppressedFor_ = nullptr;
     if (tooltip_ == w) tooltip_ = nullptr;
+    if (dragPress_ == w) dragPress_ = nullptr;
+    if (drag_.target == w) {
+        drag_.target = nullptr;
+        drag_.effect = DropEffect::None;
+    }
+    if (drag_.data.source == w) drag_.data.source = nullptr;  // the drag goes on without a ghost
     std::erase(removals_, w);
     std::erase_if(popups_, [w](Popup* p) { return static_cast<Widget*>(p) == w; });
     for (Popup* p : popups_)
@@ -209,6 +215,12 @@ void Context::ForgetSubtree(Widget* w) {
     if (IsInSubtree(w, tooltipSource_)) tooltipSource_ = nullptr;
     if (IsInSubtree(w, tooltipSuppressedFor_)) tooltipSuppressedFor_ = nullptr;
     if (IsInSubtree(w, hoverTarget_)) SetHoverChain(w->Parent());
+    if (IsInSubtree(w, dragPress_)) dragPress_ = nullptr;
+    if (IsInSubtree(w, drag_.target)) {
+        drag_.target->dragOver_ = false;
+        drag_.target = nullptr;
+        drag_.effect = DropEffect::None;
+    }
     std::erase_if(popups_, [w](Popup* p) { return IsInSubtree(w, p); });
 }
 
@@ -267,6 +279,10 @@ void Context::SetHoverChain(Widget* target) {
 }
 
 void Context::UpdateHover(bool sendMove) {
+    if (drag_.active) {  // nothing is hovered while something is dragged
+        if (hoverTarget_) SetHoverChain(nullptr);
+        return;
+    }
     Widget* target = mouseInside_ ? HitTest(mousePos_) : nullptr;
     // While the mouse is captured only the capturing widget (and its subtree) can be hovered.
     if (capture_ && !IsInSubtree(capture_, target)) target = nullptr;
@@ -287,6 +303,11 @@ void Context::UpdateHover(bool sendMove) {
 
 void Context::UpdateCursor() {
     if (!platform_) return;
+    if (drag_.active) {
+        // External drags: the OS draws the cursor.
+        if (!drag_.external) platform_->SetCursor(drag_.effect != DropEffect::None ? Cursor::Arrow : Cursor::NotAllowed);
+        return;
+    }
     Widget* src = capture_ ? capture_ : hoverTarget_;
     Cursor c = Cursor::Arrow;
     if (src && src->IsEnabled()) {
@@ -319,6 +340,16 @@ void Context::OnMouseMove(Vec2 pos) {
     mousePos_ = pos;
     mouseInside_ = true;
     dirty_ = true;
+    // Drag and drop: a press that moved far enough turns into a drag; while dragging, moves only steer it.
+    if (dragPress_ && buttons_[size_t(MouseButton::Left)] && Vec2::Distance(pos, dragPressPos_) >= theme_.dragThreshold)
+        TryStartDrag();
+    if (drag_.active && !drag_.external) {
+        drag_.pos = pos;
+        UpdateDropTarget();
+        UpdateCursor();
+        FlushRemovals();
+        return;
+    }
     // Hover and move dispatch (captured widgets get every move, with the delta).
     Widget* target = HitTest(mousePos_);
     if (capture_ && !IsInSubtree(capture_, target)) target = nullptr;
@@ -343,6 +374,12 @@ void Context::OnMouseLeave() {
     Animator::Scope scope(animator_);
     mouseInside_ = false;
     dirty_ = true;
+    if (drag_.active && !drag_.external) {  // dragged outside: no target until the mouse comes back
+        UpdateDropTarget();
+        UpdateCursor();
+        FlushRemovals();
+        return;
+    }
     if (!capture_) SetHoverChain(nullptr);
     if (tooltip_) tooltip_->Hide();
     tooltipSource_ = nullptr;
@@ -378,10 +415,27 @@ void Context::OnMouseButton(MouseButton b, bool down, Vec2 pos, KeyMods mods, in
     buttons_[size_t(b)] = down;
     dirty_ = true;
 
+    if (drag_.active && !drag_.external) {
+        // Releasing the left button drops; other buttons are ignored while dragging.
+        if (!down && b == MouseButton::Left) {
+            drag_.pos = pos;
+            UpdateDropTarget();
+            FinishDrag(true);
+        }
+        UpdateCursor();
+        FlushRemovals();
+        return;
+    }
+    if (b == MouseButton::Left) {
+        dragPress_ = nullptr;
+        dragPressPos_ = pos;
+    }
+
     if (down) {
         if (tooltip_) tooltip_->Hide();
         ClosePopupsOutside(pos);
         Widget* target = HitTest(pos);
+        if (b == MouseButton::Left) dragPress_ = target;  // may start a drag (see OnMouseMove)
         if (!capture_) SetHoverChain(target);
         // The clicked widget shows no tooltip until the mouse really leaves it (robust to the
         // spurious leave / enter pairs some platforms send around mouse capture).
@@ -480,6 +534,14 @@ void Context::OnKey(Key key, bool down, bool repeat, KeyMods mods) {
     Animator::Scope scope(animator_);
     mods_ = mods;
     dirty_ = true;
+    if (drag_.active && !drag_.external) {
+        // While dragging, keys do not reach the widgets: Escape cancels, modifiers may change the effect.
+        if (down && key == Key::Escape) FinishDrag(false);
+        else UpdateDropTarget();
+        UpdateCursor();
+        FlushRemovals();
+        return;
+    }
     KeyEvent e;
     e.key = key;
     e.repeat = repeat;
@@ -554,6 +616,8 @@ bool Context::TextInputCaret(Rect& screenRect) const {
 void Context::OnFocusLost() {
     Animator::Scope scope(animator_);
     dirty_ = true;
+    if (drag_.active && !drag_.external) FinishDrag(false);
+    dragPress_ = nullptr;
     capture_ = nullptr;
     SetPressed(nullptr);
     for (bool& b : buttons_) b = false;
@@ -679,6 +743,198 @@ void Context::CaptureMouse(Widget* w) { capture_ = w; }
 void Context::ReleaseMouse() { capture_ = nullptr; }
 
 // ===========================================================================
+// Drag and drop
+// ===========================================================================
+void Context::TryStartDrag() {
+    Widget* start = dragPress_;
+    dragPress_ = nullptr;  // one attempt per press
+    // Nearest drag source from the pressed widget up, but not above the widget that took the press: it
+    // owns the gesture (a slider inside a draggable card keeps sliding).
+    Widget* stop = capture_ && IsInSubtree(capture_, start) ? capture_->parent_ : nullptr;
+    for (Widget* w = start; w && w != stop; w = w->parent_) {
+        if (w->removed_ || !w->IsEnabled()) continue;
+        DragData data;
+        if (w->OnDragStart(data)) {
+            BeginDrag(w, std::move(data));
+            // Grabbed where the button went down, so the ghost moves with the mouse without a jump.
+            if (drag_.active && drag_.data.source == w) drag_.grab = dragPressPos_ - w->ScreenBounds().Pos();
+            return;
+        }
+    }
+}
+
+void Context::BeginDrag(Widget* source, DragData data) {
+    Animator::Scope scope(animator_);
+    if (drag_.active) FinishDrag(false);
+    if (source && (source->removed_ || source->context_ != this)) source = nullptr;
+    drag_ = DragState{};
+    drag_.active = true;
+    drag_.data = std::move(data);
+    drag_.data.source = source;
+    drag_.pos = mousePos_;
+    if (source) {
+        drag_.grab = mousePos_ - source->ScreenBounds().Pos();
+        source->dragged_ = true;
+    }
+    dragPress_ = nullptr;
+    // The press becomes the drag: no click on release, and the pressed widget lets go of the mouse.
+    SetPressed(nullptr);
+    capture_ = nullptr;
+    if (tooltip_) tooltip_->Hide();
+    tooltipSource_ = nullptr;
+    SetHoverChain(nullptr);
+    UpdateDropTarget();
+    UpdateCursor();
+    dirty_ = true;
+}
+
+void Context::CancelDrag() {
+    Animator::Scope scope(animator_);
+    FinishDrag(false);
+    FlushRemovals();
+}
+
+void Context::UpdateDropTarget() {
+    if (!drag_.active) return;
+    Widget* hit = drag_.external || mouseInside_ ? HitTest(drag_.pos) : nullptr;
+    Widget* target = nullptr;
+    DropEffect effect = DropEffect::None;
+    for (Widget* w = hit; w; w = w->parent_) {
+        if (w->removed_ || !w->IsEnabled()) continue;
+        DragEvent e{drag_.data, w->ScreenToLocal(drag_.pos), mods_, drag_.external};
+        DropEffect r = w->OnDragOver(e);
+        if (r != DropEffect::None) {
+            target = w;
+            effect = r;
+            break;
+        }
+    }
+    if (target != drag_.target) {
+        if (Widget* old = drag_.target) {
+            old->dragOver_ = false;
+            old->OnDragLeave();
+        }
+        drag_.target = target;
+        if (target) target->dragOver_ = true;
+        dirty_ = true;
+    }
+    if (effect != drag_.effect) dirty_ = true;
+    drag_.effect = effect;
+}
+
+DropEffect Context::FinishDrag(bool drop) {
+    if (!drag_.active) return DropEffect::None;
+    DropEffect result = DropEffect::None;
+    Widget* target = drag_.target;
+    if (drop && target && drag_.effect != DropEffect::None) {
+        DragEvent e{drag_.data, target->ScreenToLocal(drag_.pos), mods_, drag_.external};
+        if (target->OnDrop(e)) result = drag_.effect;
+    }
+    // OnDrop may have removed widgets (deferred; ForgetSubtree cleared the target if it was one of them).
+    if (Widget* t = drag_.target) {
+        t->dragOver_ = false;
+        if (result == DropEffect::None) t->OnDragLeave();
+    }
+    DragData data = std::move(drag_.data);
+    drag_ = DragState{};
+    if (Widget* source = data.source) {
+        source->dragged_ = false;
+        source->OnDragEnd(data, result);
+    }
+    dirty_ = true;
+    UpdateHover(false);
+    UpdateCursor();
+    return result;
+}
+
+DropEffect Context::OnExternalDragEnter(const ExternalDragData& data, Vec2 pos, KeyMods mods) {
+    Animator::Scope scope(animator_);
+    if (drag_.active) FinishDrag(false);
+    drag_ = DragState{};
+    drag_.active = true;
+    drag_.external = true;
+    drag_.data.type = std::string(data.files.empty() ? kDragText : kDragFiles);
+    drag_.data.files = data.files;
+    drag_.data.text = data.text;
+    drag_.pos = mousePos_ = pos;
+    mouseInside_ = true;
+    mods_ = mods;
+    dirty_ = true;
+    if (tooltip_) tooltip_->Hide();
+    tooltipSource_ = nullptr;
+    SetHoverChain(nullptr);
+    UpdateDropTarget();
+    FlushRemovals();
+    return drag_.effect;
+}
+
+DropEffect Context::OnExternalDragOver(Vec2 pos, KeyMods mods) {
+    if (!drag_.active || !drag_.external) return DropEffect::None;
+    Animator::Scope scope(animator_);
+    drag_.pos = mousePos_ = pos;
+    mods_ = mods;
+    UpdateDropTarget();
+    FlushRemovals();
+    return drag_.effect;
+}
+
+void Context::OnExternalDragLeave() {
+    if (!drag_.active || !drag_.external) return;
+    Animator::Scope scope(animator_);
+    mouseInside_ = false;
+    FinishDrag(false);
+    FlushRemovals();
+}
+
+DropEffect Context::OnExternalDrop(Vec2 pos, KeyMods mods) {
+    if (!drag_.active || !drag_.external) return DropEffect::None;
+    Animator::Scope scope(animator_);
+    drag_.pos = mousePos_ = pos;
+    mods_ = mods;
+    UpdateDropTarget();
+    DropEffect result = FinishDrag(true);
+    FlushRemovals();
+    return result;
+}
+
+void Context::PaintDragFeedback(DrawList& dl) {
+    // Drop highlight: accent outline with the target's corner radius (panels round their corners by variant).
+    if (Widget* t = drag_.target; t && t->dropHighlight && !t->removed_) {
+        const Rect r = t->ScreenBounds();
+        dl.FillRect(r, theme_.accent.WithAlpha(0.08f), t->ChildClipRadius());
+        dl.StrokeRect(r.Expanded(-1.0f), theme_.accent, 2.0f, std::max(0.0f, t->ChildClipRadius() - 1.0f));
+    }
+    if (drag_.external) return;  // the OS shows what is dragged from other applications
+    const DragData& d = drag_.data;
+    if (d.preview) {
+        d.preview(dl, drag_.pos);
+        return;
+    }
+    Widget* src = d.source;
+    if (!d.ghost || !src || src->removed_ || !src->visible) return;
+    // Ghost: the source subtree painted again, translucent, where the cursor holds it. It is painted as it
+    // looks when not dragged (full opacity, IsDragged() false), whatever the source does to show its slot.
+    const Rect screen = src->ScreenBounds();
+    const Vec2 at = drag_.pos - drag_.grab;
+    dl.Shadow({at, screen.Size()}, src->ChildClipRadius(), {.offset = {0.0f, 8.0f}, .blur = 24.0f, .color = Color::Black(0.3f)});
+    const Transform2D parentToScreen = src->parent_ ? src->parent_->LocalToScreen() : Transform2D{};
+    dl.PushTransform(Transform2D::Translation(at - screen.Pos()) * parentToScreen);
+    LayerDesc layer;
+    layer.opacity = 0.85f;
+    layer.bounds = src->HasRenderTransform() ? src->RenderTransform().ApplyBounds(SubtreeVisualBounds(src))
+                                             : SubtreeVisualBounds(src);
+    dl.PushLayer(layer);
+    const float opacity = src->opacity;
+    src->opacity = 1.0f;
+    src->dragged_ = false;
+    PaintRecursive(dl, src);
+    src->dragged_ = true;
+    src->opacity = opacity;
+    dl.PopLayer();
+    dl.PopTransform();
+}
+
+// ===========================================================================
 // Popups
 // ===========================================================================
 void Context::RegisterPopup(Popup* popup) {
@@ -730,6 +986,7 @@ void Context::Update(float dt) {
 
     UpdateTooltip(dt);  // before layout, so a newly shown tooltip is measured this frame
     LayoutAll();
+    UpdateDropTarget();  // layout or animations may have moved the drop target
     // Layout or animations may have moved widgets under a still mouse.
     UpdateHover(false);
     UpdateCursor();
@@ -814,6 +1071,7 @@ const DrawList& Context::Render() {
     groupLayers_ = 0;
     PaintRecursive(uiList_, root_.get());
     PaintRecursive(uiList_, overlay_.get());
+    if (drag_.active) PaintDragFeedback(uiList_);
     dirty_ = false;
     if (wakeAt_ >= 0.0 && (!platform_ || Time() >= wakeAt_)) wakeAt_ = -1.0;
     return uiList_;

@@ -40,6 +40,9 @@ if(MSVC)
     target_compile_options(ideX PRIVATE /W4 /permissive- /utf-8 /wd4100 /wd4201)
     target_compile_definitions(ideX PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
+if(WIN32)
+    target_link_libraries(ideX PUBLIC windowscodecs ole32)  # image decoding (WIC, src/render/ImageCodec.cpp)
+endif()
 
 # ---------------------------------------------------------------------------
 # Win32 platform
@@ -48,7 +51,7 @@ if(IDEX_PLATFORM_WIN32)
     file(GLOB IDEX_WIN32_SOURCES CONFIGURE_DEPENDS src/platform/win32/*.cpp src/impl/ideX_impl_win32.cpp)
     target_sources(ideX PRIVATE ${IDEX_WIN32_SOURCES})
     target_compile_definitions(ideX PUBLIC IDEX_PLATFORM_WIN32=1)
-    target_link_libraries(ideX PUBLIC user32 gdi32 imm32 dwmapi shcore)
+    target_link_libraries(ideX PUBLIC user32 gdi32 imm32 dwmapi shcore ole32 shell32 uuid)
 endif()
 
 # ---------------------------------------------------------------------------

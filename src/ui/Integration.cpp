@@ -73,7 +73,7 @@ void NewFrame() {
 
     // The root fills the viewport; only real widgets (and popups) count as "UI under the mouse".
     auto isUi = [&ctx](const ui::Widget* w) { return w && w != ctx.Root() && w != ctx.Overlay(); };
-    g.io.wantCaptureMouse = isUi(ctx.HoveredWidget()) || isUi(ctx.MouseCapture());
+    g.io.wantCaptureMouse = isUi(ctx.HoveredWidget()) || isUi(ctx.MouseCapture()) || ctx.IsDragging();
     g.io.wantCaptureKeyboard = ctx.Focused() != nullptr;
     g.io.needsRedraw = ctx.NeedsRedraw();
 }

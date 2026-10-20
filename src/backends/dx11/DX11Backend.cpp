@@ -153,9 +153,11 @@ struct DeviceLink {
 class Texture final : public ITexture {
 public:
     // Texture owned by the backend. Non-dynamic textures keep a CPU copy of their pixels so they can be
-    // recreated after a device loss; dynamic ones (font atlas, gradient LUT) come back cleared.
+    // recreated after a device loss (unless TextureDesc::keepCpuCopy is false); dynamic ones (font atlas,
+    // gradient LUT) and those without a copy come back cleared.
     Texture(std::shared_ptr<DeviceLink> link, const TextureDesc& desc)
-        : link_(std::move(link)), w_(desc.width), h_(desc.height), format_(desc.format), dynamic_(desc.dynamic) {
+        : link_(std::move(link)), w_(desc.width), h_(desc.height), format_(desc.format), dynamic_(desc.dynamic),
+          keepCpu_(!desc.dynamic && desc.keepCpuCopy) {
         link_->textures.push_back(this);
     }
     // Wrapped host view (never recreated).
@@ -182,12 +184,12 @@ public:
     // First upload (`pixels` may be null: zeros).
     bool Init(const void* pixels, u32 rowPitch) {
         const size_t row = RowBytes();
-        if (!dynamic_) {
+        if (keepCpu_) {
             cpu_.assign(row * (size_t)h_, 0);
             if (pixels) CopyRows(cpu_.data(), row, pixels, rowPitch ? rowPitch : (u32)row, row, h_);
         }
         gen_ = link_->generation;
-        return Create(dynamic_ ? pixels : cpu_.data(), dynamic_ ? rowPitch : (u32)row);
+        return Create(keepCpu_ ? cpu_.data() : pixels, keepCpu_ ? (u32)row : rowPitch);
     }
 
     void Update(int x, int y, int w, int h, const void* pixels, u32 rowPitch) {
@@ -301,13 +303,14 @@ private:
     int w_, h_;
     TextureFormat format_;
     bool dynamic_ = false;
+    bool keepCpu_ = false;                 // cpu_ holds the pixels (restored after a device loss)
     bool wrapped_ = false;
     bool straight_ = false;                // wrapped view with straight alpha
     mutable bool mipped_ = false;          // tex_ has a generated mip chain
     mutable ComPtr<ID3D11Texture2D> tex_;  // null for wrapped views
     mutable ComPtr<ID3D11ShaderResourceView> srv_;
     mutable u64 gen_ = 0;                  // DeviceLink generation of tex_ / srv_
-    std::vector<u8> cpu_;                  // tightly packed copy of the pixels (non-dynamic textures)
+    std::vector<u8> cpu_;                  // tightly packed copy of the pixels (keepCpu_)
 };
 
 // Pooled texture used as render target and/or copy destination. Grows, never shrinks.

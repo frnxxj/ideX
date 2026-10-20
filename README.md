@@ -19,10 +19,11 @@ module and where its reference header is) and the [changelog](CHANGELOG.md).
 - **Figma-style fills.** Solid, plus linear / radial / angular / diamond gradients. Gradient stops can blend in sRGB, Linear, HSV, HSL, Oklab or Oklch.
 - **Effects.** Background blur (Dual Kawase), Gaussian drop and inner shadows, noise, layers with opacity, blur and 17 blend modes, rounded clips.
 - **Colors.** `Color` plus separate `RGBA8`, `HSV`, `HSL`, `Oklab` and `Oklch` structs, and hex literals.
+- **Images.** `Texture::FromFile` decodes PNG, JPEG, GIF, BMP, TIFF, WebP and more (WIC, EXIF orientation, optional downscale); one `Texture` draws in every window and integration mode and survives device loss.
 - **SVG.** Load SVG files and draw them through DrawList with cached meshes, fit modes and tinting; `SvgIcon` widget for themed icons.
 - **Text.** HarfBuzz shaping (ligatures, GPOS kerning, marks, Arabic / Hebrew / Indic scripts), bidirectional text, COLR color emoji, FreeType rasterization into a shared glyph atlas with LRU eviction, subpixel positioning, word wrapping and ellipsis, Figma-style line height / letter spacing / paragraph spacing, fallback fonts, cached layouts (`TextLayout`).
 - **Animation.** Analytically solved springs (stable at any dt), easing and cubic-bezier curves, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
-- **UI.** Widget tree, flex layout, themes, tooltips, popups, modal dialogs, focus with Tab and arrow-key (spatial) navigation, UI Automation for screen readers on Windows, group opacity (fading containers composite as one layer), RTTI-free type queries (works with `/GR-`). Widgets: Panel, Label, Button, Checkbox, Toggle, RadioButton / RadioGroup, Slider, NumberBox (numeric input, drag value, spin box), ProgressBar, Spinner, TextBox (single / multi-line, undo / redo, password, IME composition), ScrollView, ComboBox, Tabs, Window, Dialog, MenuBar / Menu / context menus, ColorPicker, TreeView, Table (resizable, sortable columns), VirtualList (millions of rows), Splitter, Image, SvgIcon, Separator. Docking is not implemented yet.
+- **UI.** Widget tree, flex layout, themes, tooltips, popups, modal dialogs, focus with Tab and arrow-key (spatial) navigation, UI Automation for screen readers on Windows, group opacity (fading containers composite as one layer), drag and drop (between widgets, and files / text from Explorer and other apps), RTTI-free type queries (works with `/GR-`). Widgets: Panel, Label, Button, Checkbox, Toggle, RadioButton / RadioGroup, Slider, NumberBox (numeric input, drag value, spin box), ProgressBar, Spinner, TextBox (single / multi-line, undo / redo, password, IME composition), ScrollView, ComboBox, Tabs, Window, Dialog, MenuBar / Menu / context menus, ColorPicker, TreeView, Table (resizable, sortable columns), VirtualList (millions of rows), Splitter, Image, SvgIcon, Separator. Docking is not implemented yet.
 - **Two DX11 modes.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` on top of their frame (overlay). In embedded mode the D3D11 state is saved and restored.
 - **Low resource use.** Nothing is rendered while nothing changes. Animations run on vsync through a waitable swap chain.
 
@@ -197,6 +198,67 @@ icon->hoverColor = Colors::Sky;                // animated color change on hover
 
 Supported: paths and basic shapes, solid fills, linear and radial gradients (with `gradientTransform`),
 `fill-rule`, stroke width / caps / joins / miter / dashes, opacity, `paint-order` and `currentColor`.
+
+## Images
+
+`ideX::Texture` holds decoded pixels on the CPU. Every `Renderer` uploads it to its own GPU backend the first
+time it is drawn (premultiplied, with mipmaps) and frees that copy when the `Texture` is destroyed, so you
+load an image once and draw it anywhere, without access to the device.
+
+```cpp
+std::string error;
+auto photo = ideX::Texture::FromFile("assets/photo.jpg", {.maxSize = 1024}, &error);   // nullptr + error on failure
+dl.Image(photo.get(), {20, 20, 320, 200}, {0, 0, 1, 1}, ideX::Colors::White, 12.0f);     // DrawList
+root->Add<ui::Image>(photo, ui::Image::Fit::Cover);                                      // widget
+root->Add<ui::Image>("assets/logo.png");                                                 // widget, loads the file
+
+ideX::ImageData img = ideX::ImageData::FromMemory(bytes, size);   // decode only (RGBA8, straight alpha)
+auto generated = ideX::Texture::FromPixels(w, h, rgba);            // your own pixels
+generated->SetImage(std::move(img));                                // replace; re-uploaded by every renderer
+```
+
+Decoding uses the Windows Imaging Component: PNG, JPEG, GIF (first frame), BMP, TIFF, ICO, JPEG XR and DDS,
+plus WebP, HEIF and AVIF when their codecs are installed. Photos are turned upright by their EXIF orientation,
+and `maxSize` downscales large images (D3D11 textures are limited to 16384 px). Backend textures
+(`ImplDX11_CreateTexture`, `ImplDX11_WrapTexture`) can still be drawn directly.
+
+## Drag and drop
+
+Any widget can be a drag source or a drop target. The dragged widget follows the mouse as a translucent ghost,
+the target under the mouse gets an accent outline, Escape cancels.
+
+```cpp
+card->onDragStart = [card](ui::DragData& d) {
+    d.type = "app/card";        // your own type
+    d.value = card;             // any payload (std::any)
+    return true;
+};
+card->onDragEnd = [card](const ui::DragData&, DropEffect effect) {
+    if (effect == DropEffect::Move) card->Remove();
+};
+column->onDragOver = [](const ui::DragEvent& e) {
+    if (!e.data.Is("app/card")) return DropEffect::None;            // not accepted here
+    return e.mods.ctrl ? DropEffect::Copy : DropEffect::Move;
+};
+column->onDrop = [column](const ui::DragEvent& e) { /* e.pos: where, in the column's coordinates */ };
+```
+
+Files and text dragged from Explorer, a browser or an editor arrive the same way, with `e.external` set and
+`data.type` equal to `ui::kDragFiles` (`data.files`, UTF-8 paths) or `ui::kDragText` (`data.text`):
+
+```cpp
+zone->onDragOver = [](const ui::DragEvent& e) { return e.data.HasFiles() ? DropEffect::Copy : DropEffect::None; };
+zone->onDrop = [](const ui::DragEvent& e) {
+    for (const std::string& path : e.data.files) gallery->Add<ui::Image>(ideX::Texture::FromFile(path, {.maxSize = 512}));
+};
+```
+
+`ideX::Application` and `ImplWin32_Init` register the window for these drops (`AppDesc::acceptDrops`,
+`ImplWin32Options::acceptDrops`). A drag starts after the mouse moves `Theme::dragThreshold` DIPs with the
+button held, from the pressed widget or the nearest ancestor with `onDragStart`, but never above a widget that
+took the press itself: a slider or button inside a draggable card keeps working. `IsDragged()` and
+`IsDragOver()` let widgets draw their own feedback (`dropHighlight = false` hides the default outline),
+`DragData::preview` replaces the ghost. The demo's "Drag & drop" page has a task board and an image drop zone.
 
 ## Text
 
@@ -389,4 +451,9 @@ The project is at an early stage, and the API may still change. Known limitation
 - Threading: ideX is single-threaded. Use contexts, widgets, fonts, DrawLists and Renderers from one thread.
 - The ImGui-style backends (`ImplWin32` / `ImplDX11`) drive one window. For several windows use one
   `ui::Context` and one `Renderer` per window (they share the glyph atlas).
+- Images are decoded with WIC, which exists only on Windows (other platforms will need their own decoder;
+  `ImageData::FromPixels` works everywhere). Animated GIFs show their first frame; ICC color profiles are
+  ignored (pixels are taken as sRGB).
+- Drag and drop: dragging out of ideX into other applications (OLE drag source) is not implemented, and drags
+  are started with the mouse only (no keyboard drag and drop yet).
 - SVG: `<text>`, `<image>`, `<use>`/`<symbol>`, clipPath, mask, filters, patterns and markers are not supported, nor gradient `spreadMethod` reflect/repeat and radial focus (`fx`/`fy`). Group opacity is applied per shape, and gradients with more than 8 stops are reduced to 8.
