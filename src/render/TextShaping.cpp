@@ -6,6 +6,7 @@
 #include "../../third_party/harfbuzz/src/hb.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace ideX::text {
 
@@ -40,9 +41,10 @@ ParagraphShaper& ThreadShaper() {
     return shaper;
 }
 
-void ParagraphShaper::Analyze(const Font& font, std::string_view text, float size) {
+void ParagraphShaper::Analyze(const Font& font, std::string_view text, float size, float letterSpacing) {
     font_ = &font;
     size_ = size;
+    letterSpacing_ = letterSpacing;
     text_ = text;
     chars_.clear();
     cps_.clear();
@@ -130,8 +132,9 @@ void ParagraphShaper::ShapeRun(Run& r, std::vector<RunGlyph>& pool) {
     r.glyphBegin = u32(pool.size());
     if (!r.font) {
         // Control characters: '\t' advances by four spaces, everything else is zero width.
+        // A tab is a character too and gets the letter spacing; zero-width controls do not.
         for (u32 c = r.charBegin; c < r.charEnd; ++c) {
-            float advance = cps_[c] == '\t' ? font_->FindGlyph(' ').advance * size_ * 4.0f : 0.0f;
+            float advance = cps_[c] == '\t' ? font_->FindGlyph(' ').advance * size_ * 4.0f + letterSpacing_ : 0.0f;
             pool.push_back({nullptr, 0, 0.0f, 0.0f, advance, chars_[c].begin});
         }
         r.glyphEnd = u32(pool.size());
@@ -144,15 +147,28 @@ void ParagraphShaper::ShapeRun(Run& r, std::vector<RunGlyph>& pool) {
     hb_buffer_set_direction(buffer_, (r.level & 1) ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     if (!IsNeutralScript(r.script)) hb_buffer_set_script(buffer_, hb_script_t(r.script));
     hb_buffer_guess_segment_properties(buffer_);
-    hb_shape(im.hbFont, buffer_, nullptr, 0);
+    // Letter spacing spreads the letters apart, so optional ligatures are turned off (CSS does the same):
+    // a spaced "fi" must stay two letters. Required ligatures (Arabic joining, ...) are unaffected.
+    static const hb_feature_t kNoLigatures[] = {
+        {HB_TAG('l', 'i', 'g', 'a'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+        {HB_TAG('c', 'l', 'i', 'g'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+        {HB_TAG('d', 'l', 'i', 'g'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+        {HB_TAG('h', 'l', 'i', 'g'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+    };
+    const bool spaced = letterSpacing_ != 0.0f;
+    hb_shape(im.hbFont, buffer_, spaced ? kNoLigatures : nullptr, spaced ? unsigned(std::size(kNoLigatures)) : 0u);
 
     unsigned count = 0;
     const hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buffer_, &count);
     const hb_glyph_position_t* pos = hb_buffer_get_glyph_positions(buffer_, &count);
     const float k = size_ / im.unitsPerEm;  // the hb_font scale is the font's units per em
     for (unsigned g = 0; g < count; ++g) {
-        pool.push_back({r.font, info[g].codepoint, float(pos[g].x_offset) * k, -float(pos[g].y_offset) * k,
-                        float(pos[g].x_advance) * k, info[g].cluster});
+        float advance = float(pos[g].x_advance) * k;
+        // Glyphs of one cluster are contiguous: the spacing goes after the last glyph of each cluster
+        // (in visual order), so marks stay on their base and every cluster moves as one.
+        if (spaced && (g + 1 == count || info[g + 1].cluster != info[g].cluster)) advance += letterSpacing_;
+        pool.push_back({r.font, info[g].codepoint, float(pos[g].x_offset) * k, -float(pos[g].y_offset) * k, advance,
+                        info[g].cluster});
     }
     r.glyphEnd = u32(pool.size());
 }

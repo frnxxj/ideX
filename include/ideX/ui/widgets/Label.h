@@ -27,7 +27,11 @@ public:
     bool wrap = false;
     bool ellipsis = false;
 
+    // Line height, letter spacing, paragraph spacing. nullopt = Theme::textSpacing.
+    std::optional<TextSpacing> spacing;
+
     float ResolvedFontSize() const;
+    const TextSpacing& ResolvedSpacing() const;
     const FontPtr& ResolvedFont() const;
 
     void OnUpdate(float dt) override;
@@ -39,7 +43,7 @@ public:
 private:
     Animated<Color> color_{Colors::Transparent};
     bool colorInit_ = false;
-    TextLayout layout_;  // measured once, reused for drawing until text / font / size / wrap width change
+    TextLayout layout_;  // measured once, reused for drawing until text / font / size / wrap / spacing change
 };
 
 } // namespace ideX::ui

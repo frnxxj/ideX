@@ -134,7 +134,7 @@ Vec2 NumberBox::OnMeasure(Vec2 available) {
     float textW = MeasureText(t.Font(), t.fontSize, FormatValue(value_)).x;
     float w = std::max(90.0f, textW + 24.0f + (showSpinButtons ? kSpinW : 0.0f));
     if (std::isfinite(available.x) && available.x > 0.0f) w = std::min(w, available.x);
-    float h = std::max(LineHeight(t.Font(), t.fontSize), t.controlHeight - layout.padding.VerticalSum());
+    float h = std::max(TextLineHeight(t.Font(), t.fontSize), t.controlHeight - layout.padding.VerticalSum());
     edit_->Measure({w, h});
     return {w, h};
 }

@@ -54,7 +54,7 @@ Vec2 Button::OnMeasure(Vec2) {
     float w = 0.0f;
     if (!icon.empty()) w += MeasureText(font, size * 1.15f, icon).x;
     if (!text.empty()) w += MeasureText(font, size, text).x + (icon.empty() ? 0.0f : 7.0f);
-    float h = std::max(LineHeight(font, size), t.controlHeight - layout.padding.VerticalSum());
+    float h = std::max(TextLineHeight(font, size), t.controlHeight - layout.padding.VerticalSum());
     return {w, h};
 }
 

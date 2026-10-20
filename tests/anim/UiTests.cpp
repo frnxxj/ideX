@@ -1587,6 +1587,52 @@ TEST(SvgIcon_SizeTintAndColorAnimation) {
     CHECK(img->CachedScaleCount() == 2);
 }
 
+TEST(Text_SpacingLabelAndTextBox) {
+    Fixture f({600.0f, 400.0f});
+    // Label: its own spacing wins, otherwise the theme's.
+    auto* label = f.root->Add<Label>("one line");
+    TextSpacing s;
+    s.lineHeight = LineHeight::Px(30.0f);
+    label->spacing = s;
+    f.Frame();
+    CHECK_NEAR(label->DesiredSize().y, 30.0f, 0.01f);
+    CHECK(label->ResolvedSpacing() == s);
+
+    Theme theme = f.ctx.GetTheme();
+    theme.textSpacing.lineHeight = LineHeight::Percent(200.0f);
+    f.ctx.SetTheme(theme);
+    auto* themed = f.root->Add<Label>("themed");
+    f.Frame();
+    CHECK_NEAR(themed->DesiredSize().y, 2.0f * theme.fontSize, 0.01f);  // 200 % of the font size
+    CHECK_NEAR(label->DesiredSize().y, 30.0f, 0.01f);                   // unaffected: own spacing
+
+    // TextBox rows take the line height: three lines are three rows of 24, the caret moves by rows.
+    auto* tb = f.root->Add<TextBox>();
+    tb->multiline = true;
+    tb->layout.width = 300;
+    tb->visibleLines = 3;
+    TextSpacing tbs;
+    tbs.lineHeight = LineHeight::Px(24.0f);
+    tbs.paragraphSpacing = 50.0f;  // ignored by the editor: uniform rows
+    tb->spacing = tbs;
+    f.Frame();
+    tb->Focus();
+    f.Type("a");
+    f.Key(Key::Enter);
+    f.Type("b");
+    f.Key(Key::Enter);
+    f.Type("c");
+    f.Frame();
+    CHECK(tb->LineCount() == 3);
+    // Clicks pick rows of 24: y 5 -> row 0, y 29 -> row 1, y 53 -> row 2.
+    const Rect area = tb->ContentRect();
+    for (int row = 0; row < 3; ++row) {
+        f.Click({area.x + 2.0f, area.y + 5.0f + 24.0f * float(row)});
+        CHECK(tb->LineOfCaret() == size_t(row));
+    }
+    CHECK_NEAR(tb->ContentRect().h, 72.0f, 0.5f);  // visibleLines x line height
+}
+
 int main() {
     Font::SetDefault(Font::LoadFromMemory({}));
     return RunAllTests();

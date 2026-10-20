@@ -148,6 +148,8 @@ private:
 
 // Shaped glyphs of a single line of text in visual order (clusters are byte offsets in `text`). Returns
 // its width.
-float LayoutRun(const Font& font, std::string_view text, float size, std::vector<PositionedGlyph>& out);
+// `letterSpacing` (DIPs) is added after every cluster.
+float LayoutRun(const Font& font, std::string_view text, float size, std::vector<PositionedGlyph>& out,
+                float letterSpacing = 0.0f);
 
 } // namespace ideX

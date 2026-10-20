@@ -63,6 +63,10 @@ struct Theme {
     float fontSizeSmall = 12.0f;
     float fontSizeLarge = 17.0f;
     float fontSizeTitle = 24.0f;
+    // Line height, letter spacing and paragraph spacing of body text: the default for Label and TextBox
+    // (each can override it with its own `spacing`). Controls (buttons, menus, tabs, ...) keep the font's
+    // metrics so their sizes stay compact.
+    TextSpacing textSpacing;
 
     // --- Motion ---------------------------------------------------------------------------
     Spring springFast = Spring::Snappy();   // hover / press feedback

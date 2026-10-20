@@ -167,7 +167,7 @@ Vec2 ComboBox::OnMeasure(Vec2) {
     const Theme& t = GetTheme();
     float w = MeasureText(t.Font(), t.fontSize, placeholder).x;
     for (const std::string& s : items) w = std::max(w, MeasureText(t.Font(), t.fontSize, s).x);
-    float h = std::max(LineHeight(t.Font(), t.fontSize), t.controlHeight - layout.padding.VerticalSum());
+    float h = std::max(TextLineHeight(t.Font(), t.fontSize), t.controlHeight - layout.padding.VerticalSum());
     return {std::max(w + 26.0f, 96.0f), h};
 }
 

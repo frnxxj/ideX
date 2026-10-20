@@ -169,9 +169,9 @@ float Font::KerningEm(u32 leftGlyph, u32 rightGlyph) const {
     return em;
 }
 
-float Font::MeasureWidth(std::string_view text, float size) const {
+float Font::MeasureWidth(std::string_view text, float size, const TextSpacing& spacing) const {
     text::ParagraphShaper& shaper = text::ThreadShaper();
-    shaper.Analyze(*this, text, size);
+    shaper.Analyze(*this, text, size, spacing.letterSpacing.Resolve(size));
     return shaper.Width();
 }
 
@@ -189,12 +189,16 @@ BreakScratch& GetBreakScratch() {
 // Lines of `text` ('\n' breaks, `maxWidth` > 0 wraps greedily at runs of spaces; a word longer than the
 // line is split between code points). Every paragraph is shaped once; the shaped advances drive the
 // wrapping, and the glyphs of each line (visual order, appended to `glyphs` when non-null) reuse the
-// paragraph's shaping where the line boundaries allow it.
-void BreakText(const Font& font, std::string_view text, float size, float maxWidth, std::vector<TextLine>& out,
-               std::vector<PositionedGlyph>* glyphs) {
+// paragraph's shaping where the line boundaries allow it. Line tops advance by `lineHeight`, plus the
+// paragraph spacing after every '\n'. Returns the height of the block.
+float BreakText(const Font& font, std::string_view text, float size, float maxWidth, const TextSpacing& spacing,
+                std::vector<TextLine>& out, std::vector<PositionedGlyph>* glyphs) {
     out.clear();
     if (glyphs) glyphs->clear();
     text::ParagraphShaper& shaper = text::ThreadShaper();
+    const float letterSpacing = spacing.letterSpacing.Resolve(size);
+    const float lineHeight = font.LineHeight(size, spacing);
+    float top = 0.0f;
     size_t pos = 0;
     for (;;) {
         size_t nl = text.find('\n', pos);
@@ -203,12 +207,14 @@ void BreakText(const Font& font, std::string_view text, float size, float maxWid
         if (contentEnd > pos && text[contentEnd - 1] == '\r') --contentEnd;
         std::string_view para = text.substr(pos, contentEnd - pos);
 
-        shaper.Analyze(font, para, size);
+        shaper.Analyze(font, para, size, letterSpacing);
         const std::vector<text::ShapedChar>& chars = shaper.Chars();
         const bool rtl = (shaper.ParagraphLevel() & 1) != 0;
         // Emits the line with paragraph byte range [b, e).
         auto emit = [&](size_t b, size_t e, float w) {
             TextLine line{pos + b, pos + e, std::max(0.0f, w)};
+            line.top = top;
+            top += lineHeight;
             line.rtl = rtl;
             if (glyphs) {
                 line.glyphBegin = u32(glyphs->size());
@@ -268,8 +274,10 @@ void BreakText(const Font& font, std::string_view text, float size, float maxWid
         }
 
         if (nl == std::string_view::npos) break;
+        top += spacing.paragraphSpacing;  // only between paragraphs: never after the last one
         pos = nl + 1;
     }
+    return top;
 }
 
 // --- Caret geometry on one laid out line (glyphs in visual order) ------------------------------------
@@ -362,44 +370,48 @@ size_t HitTestInLine(std::string_view text, const TextLine& line, std::span<cons
 
 } // namespace
 
-float LayoutRun(const Font& font, std::string_view text, float size, std::vector<PositionedGlyph>& out) {
+float LayoutRun(const Font& font, std::string_view text, float size, std::vector<PositionedGlyph>& out,
+                float letterSpacing) {
     out.clear();
     text::ParagraphShaper& shaper = text::ThreadShaper();
-    shaper.Analyze(font, text, size);
+    shaper.Analyze(font, text, size, letterSpacing);
     return shaper.ShapeLine(0, text.size(), 0, out);
 }
 
-Vec2 Font::Measure(std::string_view text, float size, float maxWidth) const {
+Vec2 Font::Measure(std::string_view text, float size, float maxWidth, const TextSpacing& spacing) const {
     std::vector<TextLine>& lines = GetBreakScratch().lines;
-    BreakText(*this, text, size, maxWidth, lines, nullptr);
+    float h = BreakText(*this, text, size, maxWidth, spacing, lines, nullptr);
     float w = 0.0f;
     for (const TextLine& l : lines) w = std::max(w, l.width);
-    return {w, float(lines.size()) * LineHeight(size)};
+    return {w, h};
 }
 
-void Font::BreakLines(std::string_view text, float size, float maxWidth, std::vector<TextLine>& out) const {
-    BreakText(*this, text, size, maxWidth, out, nullptr);
+void Font::BreakLines(std::string_view text, float size, float maxWidth, std::vector<TextLine>& out,
+                      const TextSpacing& spacing) const {
+    BreakText(*this, text, size, maxWidth, spacing, out, nullptr);
 }
 
-float Font::CaretOffset(std::string_view text, float size, size_t index) const {
+float Font::CaretOffset(std::string_view text, float size, size_t index, const TextSpacing& spacing) const {
     std::vector<PositionedGlyph>& g = GetBreakScratch().glyphs;
-    LayoutRun(*this, text, size, g);
+    LayoutRun(*this, text, size, g, spacing.letterSpacing.Resolve(size));
     return CaretXInLine(text, TextLine{0, text.size()}, g, index);
 }
 
-size_t Font::HitTest(std::string_view text, float size, float x) const {
+size_t Font::HitTest(std::string_view text, float size, float x, const TextSpacing& spacing) const {
     std::vector<PositionedGlyph>& g = GetBreakScratch().glyphs;
-    LayoutRun(*this, text, size, g);
+    LayoutRun(*this, text, size, g, spacing.letterSpacing.Resolve(size));
     return std::min(HitTestInLine(text, TextLine{0, text.size()}, g, x), text.size());
 }
 
 // ===========================================================================
 // TextLayout
 // ===========================================================================
-void TextLayout::Set(const FontPtr& font, float size, std::string_view text, float maxWidth) {
+void TextLayout::Set(const FontPtr& font, float size, std::string_view text, float maxWidth,
+                     const TextSpacing& spacing) {
     font_ = font;
     size_ = size;
     maxWidth_ = maxWidth;
+    spacing_ = spacing;
     text_.assign(text.data(), text.size());
     lines_.clear();
     glyphs_.clear();
@@ -408,22 +420,24 @@ void TextLayout::Set(const FontPtr& font, float size, std::string_view text, flo
         extent_ = {};
         return;
     }
-    lineHeight_ = font->LineHeight(size);
-    BreakText(*font, text_, size, maxWidth, lines_, &glyphs_);
+    lineHeight_ = font->LineHeight(size, spacing);
+    float h = BreakText(*font, text_, size, maxWidth, spacing, lines_, &glyphs_);
     float w = 0.0f;
     for (const TextLine& l : lines_) w = std::max(w, l.width);
-    extent_ = {w, float(lines_.size()) * lineHeight_};
+    extent_ = {w, h};
 }
 
-bool TextLayout::Update(const FontPtr& font, float size, std::string_view text, float maxWidth) {
-    if (Matches(font, size, text, maxWidth)) return false;
-    Set(font, size, text, maxWidth);
+bool TextLayout::Update(const FontPtr& font, float size, std::string_view text, float maxWidth,
+                        const TextSpacing& spacing) {
+    if (Matches(font, size, text, maxWidth, spacing)) return false;
+    Set(font, size, text, maxWidth, spacing);
     return true;
 }
 
 void TextLayout::Clear() {
     font_.reset();
     size_ = maxWidth_ = lineHeight_ = 0.0f;
+    spacing_ = {};
     text_.clear();
     extent_ = {};
     lines_.clear();
@@ -433,6 +447,13 @@ void TextLayout::Clear() {
 size_t TextLayout::LineOf(size_t index) const {
     for (size_t i = 0; i + 1 < lines_.size(); ++i)
         if (index < lines_[i + 1].begin) return i;
+    return lines_.empty() ? 0 : lines_.size() - 1;
+}
+
+size_t TextLayout::LineAtY(float y) const {
+    // A point in the paragraph spacing gap belongs to the line above it.
+    for (size_t i = 0; i + 1 < lines_.size(); ++i)
+        if (y < lines_[i + 1].top) return i;
     return lines_.empty() ? 0 : lines_.size() - 1;
 }
 

@@ -23,6 +23,8 @@ const FontPtr& Label::ResolvedFont() const {
     return role == Role::Title || role == Role::Large ? t.BoldFont() : t.Font();
 }
 
+const TextSpacing& Label::ResolvedSpacing() const { return spacing ? *spacing : GetTheme().textSpacing; }
+
 void Label::OnUpdate(float) {
     const Theme& t = GetTheme();
     Color target = color ? *color : (role == Role::Muted || role == Role::Small ? t.textMuted : t.text);
@@ -38,8 +40,9 @@ void Label::OnUpdate(float) {
 Vec2 Label::OnMeasure(Vec2 available) {
     const FontPtr& resolved = ResolvedFont();
     const float size = ResolvedFontSize();
-    if (!resolved) return {0.0f, size * 1.3f};
-    layout_.Update(resolved, size, text, wrap ? available.x : 0.0f);
+    const TextSpacing& sp = ResolvedSpacing();
+    if (!resolved) return {0.0f, sp.lineHeight.Resolve(size, size * 1.3f)};
+    layout_.Update(resolved, size, text, wrap ? available.x : 0.0f, sp);
     Vec2 s = layout_.Extent();
     if (ellipsis && available.x < s.x) s.x = available.x;
     return s;
@@ -52,11 +55,12 @@ void Label::OnPaint(DrawList& dl) {
     const Rect box = ContentRect();
     const float size = ResolvedFontSize();
     const float wrapWidth = wrap && box.w > 0.0f ? box.w : 0.0f;
+    const TextSpacing& sp = ResolvedSpacing();
     // Greedy wrapping gives the same lines for any width between the widest line and the width the
     // layout was wrapped at, so the measured layout is reused when the box is a little narrower.
-    const bool reuse = wrapWidth > 0.0f && layout_.Matches(resolved, size, text, layout_.MaxWidth()) &&
+    const bool reuse = wrapWidth > 0.0f && layout_.Matches(resolved, size, text, layout_.MaxWidth(), sp) &&
                        layout_.MaxWidth() >= wrapWidth && layout_.Extent().x <= wrapWidth;
-    if (!reuse) layout_.Update(resolved, size, text, wrapWidth);
+    if (!reuse) layout_.Update(resolved, size, text, wrapWidth, sp);
     TextOptions o;
     o.align = align;
     o.valign = valign;

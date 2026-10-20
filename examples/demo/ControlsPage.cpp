@@ -3,6 +3,7 @@
 #include "Showcase.h"
 
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -69,6 +70,50 @@ void BuildControlsPage(Widget* page, Context& ctx) {
     auto* right = content->Add<Widget>();
     right->layout.gap = 14.0f;
     right->layout.width = Length::Fill(1.4f);
+
+    // --- Typography: TextSpacing ---------------------------------------------------------------
+    {
+        Widget* card = Card(left, "Typography", "Line height, letter spacing and paragraph spacing (TextSpacing), as in Figma.");
+        auto* sample = card->Add<Label>(
+            "Retained widgets, analytic springs and SDF shapes. Long text wraps at word boundaries and every "
+            "line box follows the line height.\nA new paragraph starts after the paragraph spacing.");
+        sample->wrap = true;
+        sample->layout.width = Length::Fill();
+        auto spacing = std::make_shared<TextSpacing>();
+        spacing->lineHeight = LineHeight::Percent(140.0f);
+        spacing->paragraphSpacing = 8.0f;
+        sample->spacing = *spacing;
+
+        auto addSlider = [&](const char* name, float mn, float mx, float v, float step,
+                             std::function<void(float)> apply, const char* format) {
+            Widget* row = ControlsRow(card);
+            auto* caption = row->Add<Label>(name, Label::Role::Small);
+            caption->layout.width = Length::Px(118.0f);
+            auto* slider = row->Add<Slider>(mn, mx, v);
+            slider->step = step;
+            slider->layout.width = Length::Fill();
+            auto* value = row->Add<Label>("", Label::Role::Small);
+            value->layout.width = Length::Px(52.0f);
+            value->align = TextAlign::Right;
+            auto show = [value, format](float x) {
+                char buf[32];
+                std::snprintf(buf, sizeof(buf), format, double(x));
+                value->text = buf;
+            };
+            show(v);
+            slider->onChange = [sample, spacing, apply, show](float x) {
+                apply(x);
+                sample->spacing = *spacing;
+                show(x);
+            };
+        };
+        addSlider("Line height", 80.0f, 240.0f, 140.0f, 5.0f,
+                  [spacing](float x) { spacing->lineHeight = LineHeight::Percent(x); }, "%.0f %%");
+        addSlider("Letter spacing", -1.0f, 6.0f, 0.0f, 0.25f,
+                  [spacing](float x) { spacing->letterSpacing = LetterSpacing::Px(x); }, "%.2f px");
+        addSlider("Paragraph spacing", 0.0f, 32.0f, 8.0f, 1.0f,
+                  [spacing](float x) { spacing->paragraphSpacing = x; }, "%.0f px");
+    }
 
     // --- Choices and numbers ------------------------------------------------------------
     {
