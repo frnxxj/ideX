@@ -17,7 +17,7 @@ backends without touching UI code.
 - **Effects.** Background blur (Dual Kawase), Gaussian drop and inner shadows, noise, layers with opacity, blur and 17 blend modes, rounded clips.
 - **Colors.** `Color` plus separate `RGBA8`, `HSV`, `HSL`, `Oklab` and `Oklch` structs, and hex literals.
 - **SVG.** Load SVG files and draw them through DrawList with cached meshes, fit modes and tinting; `SvgIcon` widget for themed icons.
-- **Text.** FreeType, a shared glyph atlas, subpixel positioning, word wrapping and ellipsis, fallback fonts. Cyrillic and other non-Latin scripts work.
+- **Text.** HarfBuzz shaping (ligatures, GPOS kerning, marks, Arabic / Hebrew / Indic scripts), bidirectional text, COLR color emoji, FreeType rasterization into a shared glyph atlas with LRU eviction, subpixel positioning, word wrapping and ellipsis, fallback fonts, cached layouts (`TextLayout`).
 - **Animation.** Analytically solved springs (stable at any dt), easing and cubic-bezier curves, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
 - **UI.** Widget tree, flex layout, themes, tooltips, popups, focus and Tab navigation. Widgets: Panel, Label, Button, Checkbox, Toggle, Slider, ProgressBar, Spinner, TextBox, ScrollView, ComboBox, Tabs, Window, Image, SvgIcon, Separator.
 - **Two DX11 modes.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` on top of their frame (overlay). In embedded mode the D3D11 state is saved and restored.
@@ -26,7 +26,7 @@ backends without touching UI code.
 ## Adding ideX to your project
 
 Requirements: Windows 10/11, a C++20 compiler (MSVC 17.x / Visual Studio 2022). All third-party code
-(FreeType, earcut, nanosvg) is vendored in `third_party/`, so nothing is downloaded or installed.
+(FreeType, HarfBuzz, earcut, nanosvg) is vendored in `third_party/`, so nothing is downloaded or installed.
 
 ### Option 1: copy the sources (like Dear ImGui)
 
@@ -37,6 +37,7 @@ premake, Makefile, anything):
 |---|---|
 | `src/ideX.cpp` | core, DrawList, fonts, SVG, animation, UI widgets |
 | `src/ideX_freetype.c` | the FreeType subset ideX uses |
+| `src/ideX_harfbuzz.cpp` | HarfBuzz text shaping (single-file amalgamation) |
 | `src/ideX_win32.cpp` | Win32 platform layer + `ImplWin32_*` |
 | `src/ideX_dx11.cpp` | Direct3D 11 renderer + `ImplDX11_*` |
 | `src/ideX_app.cpp` | optional: `ideX::Application` (ready-made window + device) |
@@ -182,6 +183,30 @@ icon->hoverColor = Colors::Sky;                // animated color change on hover
 Supported: paths and basic shapes, solid fills, linear and radial gradients (with `gradientTransform`),
 `fill-rule`, stroke width / caps / joins / miter / dashes, opacity, `paint-order` and `currentColor`.
 
+## Text
+
+Text is shaped with HarfBuzz and rasterized with FreeType into one shared R8 glyph atlas:
+ligatures, GPOS kerning, combining marks, Arabic / Hebrew / Indic shaping and bidirectional text
+(mixed left-to-right and right-to-left lines are drawn in visual order, carets and hit testing work
+per cluster). Fonts added with `AddFallback` cover missing characters, including color emoji from
+Segoe UI Emoji (COLR / CPAL layers).
+
+```cpp
+ideX::FontPtr font = ideX::Font::LoadFromFile(utf8Path);        // UTF-8 path, any characters
+font->AddFallback(ideX::Font::LoadFromFile("C:/Windows/Fonts/seguiemj.ttf"));
+
+dl.Text(font, 16.0f, {20, 20}, "Hello, שלום, مرحبا 👋", ideX::Colors::White);  // immediate
+
+ideX::TextLayout layout;                       // cached: shaped and broken once
+layout.Update(font, 14.0f, text, wrapWidth);   // cheap when nothing changed
+dl.Text(layout, box, color, {.align = ideX::TextAlign::Center});
+float caret = layout.CaretX(byteIndex);        // cluster-aware, RTL aware
+```
+
+![Text: GPOS kerning, ligatures, Cyrillic, Hebrew, Arabic, mixed bidi, Indic, color emoji, RTL ellipsis](docs/images/text_shaping.png)
+
+`build/tests/render/<Config>/ideX_text_shot.exe out.png` regenerates this picture without a GPU.
+
 ## Animation
 
 ```cpp
@@ -292,8 +317,8 @@ include/ideX/
   app/         Application: window + device + renderer + UI in one object
   Integration.h  CreateContext / NewFrame / Render / GetDrawData / GetIO
 src/           implementation; HLSL shaders in src/backends/dx11/shaders
-  ideX*.cpp, ideX_freetype.c   drop-in build files (one per module)
-third_party/   freetype (subset), earcut, nanosvg, with their licenses
+  ideX*.cpp, ideX_freetype.c   drop-in build files (one per module, ideX_harfbuzz.cpp = HarfBuzz)
+third_party/   freetype (subset), harfbuzz (amalgamation), earcut, nanosvg, with their licenses
 examples/      demo, backend_test, dropin_dx11
 tests/         render, anim (+ ui)
 ```
@@ -302,8 +327,17 @@ tests/         render, anim (+ ui)
 
 The project is at an early stage, and the API may still change. Known limitations:
 
-- Kerning is read only from the `kern` table. Segoe UI keeps its kerning in GPOS, so without HarfBuzz it is not applied.
-- Paths and concave fills still allocate memory every frame.
+- Text: bidi follows UAX #9 without explicit embeddings / isolates (LRE, RLI, ... are ignored) and
+  without bracket pairing; bidi classes come from a compact table (exact for Latin, Cyrillic, Greek,
+  Hebrew, Arabic, digits and common punctuation). Color glyphs support COLR v0 layers only (no COLR v1
+  gradients, no CBDT / sbix bitmaps). Line breaking is at spaces (no UAX #14, no hyphenation).
+- No ClearType / subpixel anti-aliasing: text is grayscale. Subpixel AA needs the background color at
+  rasterization time, breaks under transforms, layers, blur and translucent surfaces (all common in
+  ideX), and ties glyphs to the monitor's pixel layout; grayscale with subpixel positioning is what GPU
+  UI toolkits generally use.
+- Threading: ideX is single-threaded. Use contexts, widgets, fonts, DrawLists and Renderers from one thread.
+- The ImGui-style backends (`ImplWin32` / `ImplDX11`) drive one window. For several windows use one
+  `ui::Context` and one `Renderer` per window (they share the glyph atlas).
 - Layers are rendered into textures the size of the whole render target.
 - If the host's render target is typed `_SRGB` (not typeless), colors get encoded twice.
 - SVG: `<text>`, `<image>`, `<use>`/`<symbol>`, clipPath, mask, filters, patterns and markers are not supported, nor gradient `spreadMethod` reflect/repeat and radial focus (`fx`/`fy`). Group opacity is applied per shape, and gradients with more than 8 stops are reduced to 8.

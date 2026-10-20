@@ -1,5 +1,6 @@
 // ideX drop-in build: core, rendering (DrawList, fonts, SVG), animation and the UI toolkit in one
-// translation unit. Add to your project together with ideX_freetype.c and the backend files you need:
+// translation unit. Add to your project together with ideX_freetype.c, ideX_harfbuzz.cpp and the backend
+// files you need:
 //   ideX_win32.cpp  (Win32 platform + ImGui-style impl)
 //   ideX_dx11.cpp   (Direct3D 11 renderer + ImGui-style impl)
 //   ideX_app.cpp    (optional: ideX::Application, a ready-made window + device + UI)
@@ -11,6 +12,7 @@
 
 #include "core/Color.cpp"
 #include "core/Utf8.cpp"
+#include "render/Bidi.cpp"
 #include "render/DrawList.cpp"
 #include "render/Font.cpp"
 #include "render/Paint.cpp"
@@ -18,6 +20,7 @@
 #include "render/Renderer.cpp"
 #include "render/Svg.cpp"
 #include "render/Tessellator.cpp"
+#include "render/TextShaping.cpp"
 #include "anim/Animator.cpp"
 #include "anim/Easing.cpp"
 #include "anim/Spring.cpp"

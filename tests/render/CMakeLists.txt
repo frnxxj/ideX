@@ -16,3 +16,12 @@ if(MSVC)
     target_compile_options(ideX_text_bench PRIVATE /W4 /permissive- /utf-8)
 endif()
 add_test(NAME ideX_text_bench_smoke COMMAND ideX_text_bench --labels 200 --frames 3)
+
+# Text snapshot without a GPU (shaping, bidi, ligatures, color emoji composited on the CPU into a PNG).
+add_executable(ideX_text_shot bench/TextShot.cpp)
+target_include_directories(ideX_text_shot PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(ideX_text_shot PRIVATE ideX ideX_freetype)
+if(MSVC)
+    target_compile_options(ideX_text_shot PRIVATE /W4 /permissive- /utf-8 /wd4100 /wd4201)
+endif()
+add_test(NAME ideX_text_shot COMMAND ideX_text_shot ${CMAKE_CURRENT_BINARY_DIR}/text_shot.png)

@@ -3,6 +3,11 @@
 #include "FontSystem.h"
 #include "Tessellator.h"
 
+#include "../../third_party/harfbuzz/src/hb.h"
+#include "../../third_party/harfbuzz/src/hb-ot.h"
+
+#include <algorithm>
+
 #include <cstring>
 
 namespace ideX {
@@ -19,6 +24,8 @@ struct Scratch {
     std::vector<Vec2> points;
     TextLayout layout;  // DrawList::Text(font, ...)
     std::vector<PositionedGlyph> ellipsis;
+    std::vector<PositionedGlyph> cutGlyphs;          // ellipsis: reshaped prefix of a right-to-left line
+    std::vector<std::pair<u32, float>> clusters;     // ellipsis: (cluster, advance) in logical order
 };
 Scratch& GetScratch() {
     static thread_local Scratch s;
@@ -741,7 +748,8 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
             ellipsisFrom = 0;
         }
     }
-    std::vector<PositionedGlyph>& ellipsis = GetScratch().ellipsis;
+    Scratch& s = GetScratch();
+    std::vector<PositionedGlyph>& ellipsis = s.ellipsis;
     float ellipsisW = 0.0f;
     if (boxed && options.ellipsis) {
         const bool hasEllipsisGlyph = font.FindGlyph(0x2026).index != 0;
@@ -769,19 +777,37 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
         float width = line.width;
         bool cut = false;
         if (i >= ellipsisFrom && (width > box.w || (forceLastEllipsis && i + 1 == lineCount))) {
-            // Longest prefix that leaves room for the ellipsis; spaces before the ellipsis are dropped.
-            size_t keep = 0;
-            float keepW = 0.0f;
-            for (size_t k = 0; k < run.size(); ++k) {
-                const PositionedGlyph& g = run[k];
-                if (g.x + g.advance + ellipsisW > box.w) break;
-                char c = g.cluster < text.size() ? text[g.cluster] : '\0';
-                if (c != ' ' && c != '\t') {
-                    keep = k + 1;
-                    keepW = g.x + g.advance;
+            // Longest logical prefix [line.begin, keepEnd) that leaves room for the ellipsis; spaces before
+            // the ellipsis are dropped. Cluster widths are summed in logical order, so this works for
+            // right-to-left and mixed lines too.
+            std::vector<std::pair<u32, float>>& clusters = s.clusters;
+            clusters.clear();
+            for (const PositionedGlyph& g : run) clusters.push_back({g.cluster, g.advance});
+            std::sort(clusters.begin(), clusters.end());
+            size_t keepEnd = line.begin;
+            float keepW = 0.0f, acc = 0.0f;
+            bool anyRtl = line.rtl;
+            for (const PositionedGlyph& g : run) anyRtl |= g.rtl;
+            for (size_t k = 0; k < clusters.size();) {
+                const u32 c = clusters[k].first;
+                float a = 0.0f;
+                while (k < clusters.size() && clusters[k].first == c) a += clusters[k++].second;
+                if (acc + a + ellipsisW > box.w) break;
+                acc += a;
+                const char ch = c < text.size() ? text[c] : '\0';
+                if (ch != ' ' && ch != '\t') {
+                    keepEnd = k < clusters.size() ? clusters[k].first : line.end;
+                    keepW = acc;
                 }
             }
-            run = run.first(keep);
+            if (!anyRtl) {
+                size_t keep = 0;  // left-to-right: the logical prefix is a visual prefix
+                while (keep < run.size() && run[keep].cluster < keepEnd) ++keep;
+                run = run.first(keep);
+            } else {
+                keepW = LayoutRun(font, text.substr(line.begin, keepEnd - line.begin), size, s.cutGlyphs);
+                run = s.cutGlyphs;
+            }
             width = keepW + ellipsisW;
             cut = true;
         }
@@ -792,10 +818,38 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
         }
         if (CulledDevice(Rect(x, y, std::max(width, 1.0f), lh))) continue;
         Vec2 pen(x, y + halfLeading + m.ascent);
-        GlyphRun(size, pen, run, prim, p, paintBounds);
-        if (cut) GlyphRun(size, pen + Vec2(width - ellipsisW, 0.0f), ellipsis, prim, p, paintBounds);
+        if (!cut) {
+            GlyphRun(size, pen, run, prim, p, paintBounds);
+        } else if (line.rtl) {  // right-to-left paragraph: the ellipsis ends the line on the left
+            GlyphRun(size, pen, ellipsis, prim, p, paintBounds);
+            GlyphRun(size, pen + Vec2(ellipsisW, 0.0f), run, prim, p, paintBounds);
+        } else {
+            GlyphRun(size, pen, run, prim, p, paintBounds);
+            GlyphRun(size, pen + Vec2(width - ellipsisW, 0.0f), ellipsis, prim, p, paintBounds);
+        }
     }
 }
+
+namespace {
+
+// CPAL palette 0 of a font with color glyphs, as RGBA8 (straight alpha).
+const std::vector<u32>& ColorPalette(const Font::Impl& im) {
+    if (!im.paletteLoaded) {
+        im.paletteLoaded = true;
+        unsigned count = hb_ot_color_palette_get_colors(im.hbFace, 0, 0, nullptr, nullptr);
+        std::vector<hb_color_t> colors(count);
+        hb_ot_color_palette_get_colors(im.hbFace, 0, 0, &count, colors.data());
+        im.palette.resize(count);
+        for (unsigned i = 0; i < count; ++i) {
+            const hb_color_t c = colors[i];
+            im.palette[i] = u32(hb_color_get_red(c)) | (u32(hb_color_get_green(c)) << 8) |
+                            (u32(hb_color_get_blue(c)) << 16) | (u32(hb_color_get_alpha(c)) << 24);
+        }
+    }
+    return im.palette;
+}
+
+} // namespace
 
 void DrawList::GlyphRun(float size, Vec2 pen, std::span<const PositionedGlyph> run, u32& prim, const Paint& p,
                         const Rect& paintBounds) {
@@ -806,12 +860,45 @@ void DrawList::GlyphRun(float size, Vec2 pen, std::span<const PositionedGlyph> r
     const float devSize = size * pixelScale_ * scale;  // rasterization size in device pixels
     const float q = FontSystem::QuantizeSize(devSize);
     FontSystem& fs = FontSystem::Get();
-    const u32 colors[4] = {kWhite, kWhite, kWhite, kWhite};
     const u32 start = u32(indices_.size());
+    u32 colorPrim = ~0u;  // color glyph layers: white paint (keeps the text opacity), color in the vertices
 
     // Baseline origin in device pixels (snapped vertically for crisp text).
     Vec2 baseDev = t.Apply(pen) * pixelScale_;
     baseDev.y = std::round(baseDev.y);
+
+    auto emit = [&](const AtlasGlyph* ag, const PositionedGlyph& g, float gx, float gy, u32 primIndex, u32 color) {
+        const Vec2 uvs[4] = {{ag->u0, ag->v0}, {ag->u1, ag->v0}, {ag->u1, ag->v1}, {ag->u0, ag->v1}};
+        const u32 colors[4] = {color, color, color, color};
+        u32 base = u32(vertices_.size());
+        if (snap) {
+            // Device-pixel aligned quad, texels map 1:1.
+            float x0 = gx + float(ag->left), y0 = gy - float(ag->top);
+            float x1 = x0 + float(ag->width), y1 = y0 + float(ag->height);
+            const Vec2 dev[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+            Vec2 offset(t.tx, t.ty);
+            for (int i = 0; i < 4; ++i) {
+                Vec2 pos = dev[i] / pixelScale_;
+                vertices_.push_back({pos, uvs[i], pos - offset, colors[i], primIndex});
+            }
+            indices_.insert(indices_.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+        } else {
+            // Transformed text: bitmap pixels scaled back to user units.
+            float f = size / q;
+            float x0 = pen.x + g.x + float(ag->left) * f, y0 = pen.y + g.y - float(ag->top) * f;
+            float x1 = x0 + float(ag->width) * f, y1 = y0 + float(ag->height) * f;
+            const Vec2 corners[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+            PushQuad(primIndex, corners, Vec2(), uvs, colors);
+        }
+    };
+    auto textPrim = [&]() {
+        if (prim == ~0u) {
+            GpuPrim& gp = NewPrim(PrimType::Glyph, 0, prim);
+            Set4(gp.shape, 0.0f, 0.0f, paintBounds.w * 0.5f, paintBounds.h * 0.5f);
+            SetPaint(gp, p, paintBounds);
+        }
+        return prim;
+    };
 
     for (const PositionedGlyph& g : run) {
         if (!g.font) continue;
@@ -828,34 +915,41 @@ void DrawList::GlyphRun(float size, Vec2 pen, std::span<const PositionedGlyph> r
             gx = fx;
             gy = baseDev.y + std::round(g.y * pixelScale_);
         }
-        const AtlasGlyph* ag = fs.GetGlyph(*g.font->GetImpl(), g.index, devSize, sub);
-        if (!ag) continue;
-        if (prim == ~0u) {
-            GpuPrim& gp = NewPrim(PrimType::Glyph, 0, prim);
-            Set4(gp.shape, 0.0f, 0.0f, paintBounds.w * 0.5f, paintBounds.h * 0.5f);
-            SetPaint(gp, p, paintBounds);
-        }
-        const Vec2 uvs[4] = {{ag->u0, ag->v0}, {ag->u1, ag->v0}, {ag->u1, ag->v1}, {ag->u0, ag->v1}};
-        u32 base = u32(vertices_.size());
-        if (snap) {
-            // Device-pixel aligned quad, texels map 1:1.
-            float x0 = gx + float(ag->left), y0 = gy - float(ag->top);
-            float x1 = x0 + float(ag->width), y1 = y0 + float(ag->height);
-            const Vec2 dev[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
-            Vec2 offset(t.tx, t.ty);
-            for (int i = 0; i < 4; ++i) {
-                Vec2 pos = dev[i] / pixelScale_;
-                vertices_.push_back({pos, uvs[i], pos - offset, colors[i], prim});
+        const Font::Impl& im = *g.font->GetImpl();
+        if (im.hasColorLayers) {
+            // COLR v0 color glyph (emoji): stacked monochrome layers, each in a CPAL palette color
+            // (0xFFFF = the text color).
+            hb_ot_color_layer_t layers[16];
+            unsigned total = hb_ot_color_glyph_get_layers(im.hbFace, g.index, 0, nullptr, nullptr);
+            if (total > 0) {
+                const std::vector<u32>& palette = ColorPalette(im);
+                for (unsigned offset = 0; offset < total;) {
+                    unsigned count = 16;
+                    hb_ot_color_glyph_get_layers(im.hbFace, g.index, offset, &count, layers);
+                    if (count == 0) break;
+                    for (unsigned k = 0; k < count; ++k) {
+                        const AtlasGlyph* ag = fs.GetGlyph(im, layers[k].glyph, devSize, sub);
+                        if (!ag) continue;
+                        const unsigned ci = layers[k].color_index;
+                        if (ci == 0xFFFF || ci >= palette.size()) {
+                            emit(ag, g, gx, gy, textPrim(), kWhite);
+                            continue;
+                        }
+                        if (colorPrim == ~0u) {
+                            GpuPrim& gp = NewPrim(PrimType::Glyph, 0, colorPrim);
+                            Set4(gp.shape, 0.0f, 0.0f, paintBounds.w * 0.5f, paintBounds.h * 0.5f);
+                            SetPaint(gp, Paint(Colors::White.WithAlpha(p.color.a)), paintBounds);
+                        }
+                        emit(ag, g, gx, gy, colorPrim, palette[ci]);
+                    }
+                    offset += count;
+                }
+                continue;
             }
-            indices_.insert(indices_.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
-        } else {
-            // Transformed text: bitmap pixels scaled back to user units.
-            float f = size / q;
-            float x0 = pen.x + g.x + float(ag->left) * f, y0 = pen.y + g.y - float(ag->top) * f;
-            float x1 = x0 + float(ag->width) * f, y1 = y0 + float(ag->height) * f;
-            const Vec2 corners[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
-            PushQuad(prim, corners, Vec2(), uvs, colors);
         }
+        const AtlasGlyph* ag = fs.GetGlyph(im, g.index, devSize, sub);
+        if (!ag) continue;
+        emit(ag, g, gx, gy, textPrim(), kWhite);
     }
     CommitDraw(start, nullptr, true);
 }
