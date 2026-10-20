@@ -5,6 +5,7 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <imm.h>
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +58,36 @@ Vec2 ClientSizeDip(HWND hwnd, float scale) {
     RECT rc{};
     GetClientRect(hwnd, &rc);
     return Vec2((float)(rc.right - rc.left), (float)(rc.bottom - rc.top)) / scale;
+}
+
+// Moves the IME composition and candidate windows to the caret of the focused text field.
+void PlaceImeWindows(IInputSink& sink, HWND hwnd, float scale) {
+    Rect caret;
+    if (!sink.TextInputCaret(caret)) return;
+    HIMC imc = ImmGetContext(hwnd);
+    if (!imc) return;
+    const LONG x = std::lround(caret.x * scale), top = std::lround(caret.y * scale);
+    const LONG bottom = std::lround(caret.Bottom() * scale), right = std::lround(caret.Right() * scale);
+    COMPOSITIONFORM cf{};
+    cf.dwStyle = CFS_POINT;
+    cf.ptCurrentPos = POINT{x, top};
+    ImmSetCompositionWindow(imc, &cf);
+    CANDIDATEFORM cand{};
+    cand.dwIndex = 0;
+    cand.dwStyle = CFS_EXCLUDE;  // below the caret line, never covering it
+    cand.ptCurrentPos = POINT{x, bottom};
+    cand.rcArea = RECT{x, top, right, bottom};
+    ImmSetCandidateWindow(imc, &cand);
+    ImmReleaseContext(hwnd, imc);
+}
+
+// GCS_COMPSTR / GCS_RESULTSTR as UTF-8.
+std::string ImeString(HIMC imc, DWORD which) {
+    const LONG bytes = ImmGetCompositionStringW(imc, which, nullptr, 0);
+    if (bytes <= 0) return {};
+    std::wstring w((size_t)bytes / sizeof(wchar_t), L'\0');
+    ImmGetCompositionStringW(imc, which, w.data(), (DWORD)bytes);
+    return WideToUtf8(w);
 }
 
 } // namespace
@@ -284,6 +315,66 @@ bool HandleMessage(IInputSink& sink, HWND__* hwnd, unsigned msg, WParam wp, LPar
         }
         return false;
 
+    case WM_IME_STARTCOMPOSITION:
+    case WM_IME_COMPOSITION:
+        // The system draws the composition (HandleImeMessage draws it inline instead): keep it at the caret.
+        PlaceImeWindows(sink, hwnd, scale);
+        return false;
+
+    default:
+        return false;
+    }
+}
+
+bool HandleImeMessage(IInputSink& sink, HWND__* hwnd, unsigned msg, WParam wp, LParam lp, LResult& result) {
+    result = 0;
+    switch (msg) {
+    case WM_IME_SETCONTEXT:
+        // We draw the composition string ourselves: hide the system composition window.
+        result = DefWindowProcW(hwnd, msg, wp, lp & ~(LParam)ISC_SHOWUICOMPOSITIONWINDOW);
+        return true;
+    case WM_IME_STARTCOMPOSITION: {
+        CompositionEvent e;
+        e.type = CompositionEvent::Type::Start;
+        sink.OnComposition(e);
+        PlaceImeWindows(sink, hwnd, DpiScale(hwnd));
+        return true;
+    }
+    case WM_IME_COMPOSITION: {
+        HIMC imc = ImmGetContext(hwnd);
+        if (!imc) return false;
+        if (lp & GCS_RESULTSTR) {
+            // Committed text: clear the shown composition, then deliver it as ordinary text input.
+            CompositionEvent clear;
+            sink.OnComposition(clear);
+            const std::string text = ImeString(imc, GCS_RESULTSTR);
+            for (size_t i = 0; i < text.size();) {
+                const u32 cp = utf8::Decode(text, i);
+                if (cp >= 32 && cp != 127) sink.OnTextInput(cp);
+            }
+        }
+        if (lp & GCS_COMPSTR) {
+            CompositionEvent e;
+            e.type = CompositionEvent::Type::Update;
+            const LONG bytes = ImmGetCompositionStringW(imc, GCS_COMPSTR, nullptr, 0);
+            std::wstring w(bytes > 0 ? (size_t)bytes / sizeof(wchar_t) : 0, wchar_t(0));
+            if (!w.empty()) ImmGetCompositionStringW(imc, GCS_COMPSTR, w.data(), (DWORD)bytes);
+            e.text = WideToUtf8(w);
+            const LONG cursor = (lp & GCS_CURSORPOS) ? ImmGetCompositionStringW(imc, GCS_CURSORPOS, nullptr, 0) : (LONG)w.size();
+            const size_t units = std::min(w.size(), (size_t)std::max<LONG>(0, cursor));
+            e.caret = WideToUtf8(std::wstring_view(w).substr(0, units)).size();
+            sink.OnComposition(e);
+        }
+        ImmReleaseContext(hwnd, imc);
+        PlaceImeWindows(sink, hwnd, DpiScale(hwnd));
+        return true;
+    }
+    case WM_IME_ENDCOMPOSITION: {
+        CompositionEvent e;
+        e.type = CompositionEvent::Type::End;
+        sink.OnComposition(e);
+        return true;
+    }
     default:
         return false;
     }
@@ -385,6 +476,10 @@ LRESULT Window::Impl::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (owner->onMessage(msg, wp, lp, result)) return result;
     }
 
+    if (sink) {
+        LResult imeResult = 0;
+        if (HandleImeMessage(*sink, hwnd, msg, wp, lp, imeResult)) return imeResult;
+    }
     bool consumed = false;
     if (sink) consumed = HandleMessage(*sink, hwnd, msg, wp, lp);
 

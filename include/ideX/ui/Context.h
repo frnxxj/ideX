@@ -54,7 +54,12 @@ public:
     void OnMouseWheel(Vec2 delta, Vec2 pos);
     void OnKey(Key key, bool down, bool repeat, KeyMods mods);
     void OnTextInput(u32 codepoint);
+    // IME composition start / update / end, routed like keys (focused widget, then ancestors).
+    void OnComposition(const CompositionEvent& e);
     void OnFocusLost();
+    // Caret of the focused text-input widget in screen DIPs (false when none): the platform places
+    // the IME composition / candidate window there.
+    bool TextInputCaret(Rect& screenRect) const;
 
     // --- Frame ---------------------------------------------------------------------------
     void Update(float dt);       // removals, OnUpdate, animations, layout, hover, tooltips

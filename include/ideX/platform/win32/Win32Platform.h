@@ -50,6 +50,10 @@ public:
     virtual void OnKey(Key key, bool down, bool repeat, KeyMods mods) = 0;
     virtual void OnTextInput(u32 codepoint) = 0;
     virtual void OnFocusLost() = 0;
+    // IME composition (HandleImeMessage). Optional: the defaults ignore the IME.
+    virtual void OnComposition(const CompositionEvent& /*e*/) {}
+    // Caret of the focused text field in client DIPs, where the IME windows are placed.
+    virtual bool TextInputCaret(Rect& /*clientDip*/) { return false; }
 };
 
 // Adapts any object with the Context methods (e.g. ui::Context) to IInputSink.
@@ -67,6 +71,13 @@ public:
     void OnKey(Key key, bool down, bool repeat, KeyMods mods) override { ctx_.OnKey(key, down, repeat, mods); }
     void OnTextInput(u32 codepoint) override { ctx_.OnTextInput(codepoint); }
     void OnFocusLost() override { ctx_.OnFocusLost(); }
+    void OnComposition(const CompositionEvent& e) override {
+        if constexpr (requires { ctx_.OnComposition(e); }) ctx_.OnComposition(e);
+    }
+    bool TextInputCaret(Rect& r) override {
+        if constexpr (requires { ctx_.TextInputCaret(r); }) return ctx_.TextInputCaret(r);
+        else return false;
+    }
 
 private:
     Ctx& ctx_;
@@ -87,6 +98,8 @@ private:
 // WM_SIZE / WM_DPICHANGED update the viewport. Returns true when the message was translated into
 // input (WM_SYSKEY* return false so DefWindowProc still handles Alt+F4 and the system menu).
 // WM_SETCURSOR over the client area applies the cursor last set through PlatformServices.
+// WM_IME_STARTCOMPOSITION / WM_IME_COMPOSITION move the system IME windows to the text caret
+// (sink.TextInputCaret); call HandleImeMessage first for an inline composition drawn by the UI.
 bool HandleMessage(IInputSink& sink, HWND__* hwnd, unsigned msg, WParam wp, LParam lp);
 
 template <class Ctx>
@@ -94,6 +107,20 @@ template <class Ctx>
 bool HandleMessage(Ctx& ctx, HWND__* hwnd, unsigned msg, WParam wp, LParam lp) {
     ContextInputSink<Ctx> sink(ctx);
     return HandleMessage(static_cast<IInputSink&>(sink), hwnd, msg, wp, lp);
+}
+
+// IME with an inline composition: call before HandleMessage (Window does). The composition string goes
+// to the sink (OnComposition) to be drawn at the caret, the committed text arrives as OnTextInput, the
+// system composition window is hidden and the candidate list is placed under the caret. Returns true when
+// the message is fully handled: return `result` from the WndProc without calling DefWindowProc.
+// Without it HandleMessage still moves the system composition / candidate windows to the caret.
+bool HandleImeMessage(IInputSink& sink, HWND__* hwnd, unsigned msg, WParam wp, LParam lp, LResult& result);
+
+template <class Ctx>
+    requires(!std::is_base_of_v<IInputSink, Ctx>)
+bool HandleImeMessage(Ctx& ctx, HWND__* hwnd, unsigned msg, WParam wp, LParam lp, LResult& result) {
+    ContextInputSink<Ctx> sink(ctx);
+    return HandleImeMessage(static_cast<IInputSink&>(sink), hwnd, msg, wp, lp, result);
 }
 
 // Forgets the per-window input state kept by HandleMessage (done automatically on WM_NCDESTROY).

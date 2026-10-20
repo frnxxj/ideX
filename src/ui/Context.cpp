@@ -497,6 +497,20 @@ void Context::OnTextInput(u32 codepoint) {
     FlushRemovals();
 }
 
+void Context::OnComposition(const CompositionEvent& e) {
+    Animator::Scope scope(animator_);
+    dirty_ = true;
+    for (Widget* w = focused_; w; w = w->parent_) {
+        if (!w->IsEnabled()) continue;
+        if (w->OnComposition(e)) break;
+    }
+    FlushRemovals();
+}
+
+bool Context::TextInputCaret(Rect& screenRect) const {
+    return focused_ && !focused_->removed_ && focused_->IsEnabled() && focused_->TextInputCaret(screenRect);
+}
+
 void Context::OnFocusLost() {
     Animator::Scope scope(animator_);
     dirty_ = true;

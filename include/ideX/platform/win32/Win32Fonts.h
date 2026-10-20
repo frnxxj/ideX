@@ -20,4 +20,9 @@ struct SystemFonts {
 // Symbol and Segoe UI Emoji (monochrome outlines). With `setDefault` the UI font becomes Font::Default().
 SystemFonts LoadSystemFonts(bool setDefault = true);
 
+// Attaches CJK fallbacks to `font` (IME input, Asian text): Yu Gothic UI (Japanese), Microsoft YaHei UI
+// (Simplified Chinese) and Malgun Gothic (Korean). Opt-in: each face is a 13-20 MB file kept in memory.
+// Returns the number of fallbacks attached.
+int AddCjkFallbacks(const FontPtr& font, bool japanese = true, bool chinese = true, bool korean = true);
+
 } // namespace ideX::win32
