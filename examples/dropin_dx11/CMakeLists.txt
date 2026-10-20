@@ -9,6 +9,7 @@ add_executable(dropin_dx11
     main.cpp
     ${IDEX_ROOT}/src/ideX.cpp
     ${IDEX_ROOT}/src/ideX_freetype.c
+    ${IDEX_ROOT}/src/ideX_harfbuzz.cpp
     ${IDEX_ROOT}/src/ideX_win32.cpp
     ${IDEX_ROOT}/src/ideX_dx11.cpp
 )

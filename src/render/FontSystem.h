@@ -9,6 +9,11 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
+// HarfBuzz objects (third_party/harfbuzz/src/hb.h) used by Font::Impl.
+struct hb_blob_t;
+struct hb_face_t;
+struct hb_font_t;
+
 namespace ideX {
 
 struct Font::Impl {
@@ -24,6 +29,13 @@ struct Font::Impl {
     mutable std::unordered_map<u32, float> advances;  // glyph index -> advance (em)
     mutable std::unordered_map<u64, float> kerning;   // (left << 32 | right) -> kerning (em)
     mutable float lastSizePx = -1.0f;                 // size currently set on the FT_Face
+    // HarfBuzz face / font on the same bytes as the FT_Face (zero-copy), scale = units per em.
+    hb_blob_t* hbBlob = nullptr;
+    hb_face_t* hbFace = nullptr;
+    hb_font_t* hbFont = nullptr;
+    bool hasColorLayers = false;  // COLR / CPAL color glyphs (emoji)
+    mutable std::vector<u32> palette;  // CPAL palette 0 as RGBA8 (straight alpha), loaded on first use
+    mutable bool paletteLoaded = false;
     // Code point -> glyph resolved through the fallback chain (cleared by AddFallback).
     mutable std::array<Font::GlyphRef, 128> asciiResolved{};
     mutable std::unordered_map<u32, Font::GlyphRef> resolved;
@@ -134,45 +146,8 @@ private:
     std::unordered_map<u64, bool> emptyGlyphs_;
 };
 
-// ---------------------------------------------------------------------------
-// Single-line layout shared by Font (measuring) and DrawList (drawing).
-// Calls fn(byteBegin, byteEnd, codepoint, glyph, penX, advance) for every code
-// point (glyph.font == nullptr: nothing to draw); penX / advance are in the units of `size`. Kerning is applied between
-// consecutive glyphs of the same face. '\t' advances by 4 spaces, other control
-// characters (including '\r' and '\n') have zero width.
-// ---------------------------------------------------------------------------
-template <class Fn>
-void LayoutLine(const Font& font, std::string_view text, float size, Fn&& fn) {
-    float x = 0.0f;
-    const Font* prevFont = nullptr;
-    u32 prevGlyph = 0;
-    size_t i = 0;
-    while (i < text.size()) {
-        size_t begin = i;
-        u32 cp = utf8::Decode(text, i);
-        Font::GlyphRef g;
-        float advance = 0.0f;
-        if (cp == '\t') {
-            g = font.FindGlyph(' ');
-            advance = g.advance * size * 4.0f;
-            g = {};  // advance only, nothing to draw
-            prevFont = nullptr;
-        } else if (cp < 0x20 || cp == 0x7F) {
-            g.font = nullptr;
-            prevFont = nullptr;
-        } else {
-            g = font.FindGlyph(cp);
-            if (prevFont && prevFont == g.font) x += g.font->KerningEm(prevGlyph, g.index) * size;
-            advance = g.advance * size;
-            prevFont = g.font;
-            prevGlyph = g.index;
-        }
-        fn(begin, i, cp, g, x, advance);
-        x += advance;
-    }
-}
-
-// Positioned glyphs of a single line of text (clusters are byte offsets in `text`). Returns its width.
+// Shaped glyphs of a single line of text in visual order (clusters are byte offsets in `text`). Returns
+// its width.
 float LayoutRun(const Font& font, std::string_view text, float size, std::vector<PositionedGlyph>& out);
 
 } // namespace ideX

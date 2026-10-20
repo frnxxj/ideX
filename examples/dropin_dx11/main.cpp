@@ -3,7 +3,7 @@
 //
 // Built only from the drop-in sources (see CMakeLists.txt next to this file), exactly as you would add
 // ideX to a Visual Studio project by hand:
-//   src/ideX.cpp, src/ideX_freetype.c, src/ideX_win32.cpp, src/ideX_dx11.cpp
+//   src/ideX.cpp, src/ideX_freetype.c, src/ideX_harfbuzz.cpp, src/ideX_win32.cpp, src/ideX_dx11.cpp
 //   include dirs: include, third_party/freetype/include
 //
 // Usage: dropin_dx11 [--frames N]   (--frames: quit after N frames, for automated runs)

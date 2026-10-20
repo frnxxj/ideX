@@ -27,6 +27,7 @@ struct TextLine {
     float width = 0.0f;
     u32 glyphBegin = 0;  // TextLayout: range in TextLayout::Glyphs()
     u32 glyphEnd = 0;
+    bool rtl = false;    // the paragraph of the line is right-to-left (first strong character)
 };
 
 // A glyph placed by text layout. Positions are relative to the start of its line, in the units of the
@@ -37,11 +38,14 @@ struct PositionedGlyph {
     float x = 0.0f;
     float y = 0.0f;
     float advance = 0.0f;
-    u32 cluster = 0;  // byte offset in the source text of the character (cluster) the glyph belongs to
+    u32 cluster = 0;  // byte offset in the source text of the first character of the glyph's cluster
+    bool rtl = false; // the glyph belongs to a right-to-left run (its cluster starts at the right edge)
+    // font == nullptr: no glyph (control characters such as tab), only an advance.
 };
 
 // ---------------------------------------------------------------------------
-// Font: a font face loaded through FreeType. Sizes are chosen per draw call,
+// Font: a font face loaded through FreeType and shaped with HarfBuzz (ligatures, kerning, marks,
+// Arabic / Hebrew / Indic shaping, bidirectional text). Sizes are chosen per draw call,
 // glyphs are rasterized lazily into a shared atlas at the needed pixel size.
 // ---------------------------------------------------------------------------
 class Font {
@@ -122,6 +126,14 @@ public:
     Vec2 Extent() const { return extent_; }
     const std::vector<TextLine>& Lines() const { return lines_; }
     const std::vector<PositionedGlyph>& Glyphs() const { return glyphs_; }
+
+    // Line containing byte `index` (the last line for the end of the text).
+    size_t LineOf(size_t index) const;
+    // X of the caret before byte `index`, relative to the left edge of its line (unaligned). Cluster
+    // aware: positions inside a ligature are interpolated, right-to-left runs are mirrored.
+    float CaretX(size_t index) const;
+    // Byte index of the caret position closest to `x` (relative to the line's left edge) on `line`.
+    size_t HitTest(float x, size_t line = 0) const;
 
 private:
     FontPtr font_;

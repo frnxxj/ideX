@@ -32,25 +32,27 @@ TEST(FontLoadAndMetrics) {
     CHECK_NEAR(font->LineHeight(40.0f), m.lineHeight * 2.0f, 1e-3f);
 }
 
-TEST(FontMeasureMatchesAdvances) {
+TEST(FontMeasureUsesGposKerning) {
     REQUIRE_FONT();
-    const char* text = "Hello, AVATAR World";
+    // Segoe UI kerns through GPOS (no 'kern' table): the shaped width of "AVATAR" is narrower than the
+    // sum of the plain advances, which is all the old per-glyph layout could do.
+    const char* text = "AVATAR";
     float size = 17.0f;
-    float sum = 0.0f;
-    const Font* prevFont = nullptr;
-    u32 prev = 0;
+    float plain = 0.0f;
     for (const char* c = text; *c; ++c) {
         Font::GlyphRef g = font->FindGlyph(u32(u8(*c)));
         CHECK(g.index != 0);
-        if (prevFont == g.font) sum += g.font->KerningEm(prev, g.index) * size;
-        sum += g.advance * size;
-        prevFont = g.font;
-        prev = g.index;
+        plain += g.advance * size;
     }
-    CHECK_NEAR(font->MeasureWidth(text, size), sum, 1e-3f);
-    CHECK_NEAR(font->MeasureWidth(text, size * 2.0f), sum * 2.0f, 1e-2f);
+    const float shaped = font->MeasureWidth(text, size);
+    CHECK(shaped < plain - size * 0.1f);
+    CHECK(shaped > plain * 0.7f);
+    CHECK_NEAR(font->MeasureWidth(text, size * 2.0f), shaped * 2.0f, 1e-2f);  // unhinted, scales linearly
+    // "HHHH" has no kerning pairs: shaped width == plain advances.
+    const float h = font->FindGlyph('H').advance * size;
+    CHECK_NEAR(font->MeasureWidth("HHHH", size), h * 4.0f, 1e-3f);
     Vec2 sz = font->Measure(text, size);
-    CHECK_NEAR(sz.x, sum, 1e-3f);
+    CHECK_NEAR(sz.x, shaped, 1e-3f);
     CHECK_NEAR(sz.y, font->LineHeight(size), 1e-4f);
 }
 

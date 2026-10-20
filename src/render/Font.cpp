@@ -1,8 +1,13 @@
 #include "FontSystem.h"
+#include "TextShaping.h"
+
+#include "../../third_party/harfbuzz/src/hb.h"
+#include "../../third_party/harfbuzz/src/hb-ot.h"
 
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <span>
 
 #include FT_ADVANCES_H
 
@@ -56,6 +61,9 @@ bool FindInChain(const Font& font, u32 cp, Font::GlyphRef& out, int depth) {
 Font::Font() : impl_(std::make_unique<Impl>()) {}
 
 Font::~Font() {
+    if (impl_->hbFont) hb_font_destroy(impl_->hbFont);
+    if (impl_->hbFace) hb_face_destroy(impl_->hbFace);
+    if (impl_->hbBlob) hb_blob_destroy(impl_->hbBlob);
     if (impl_->face) FT_Done_Face(impl_->face);
 }
 
@@ -99,6 +107,14 @@ FontPtr Font::LoadFromMemory(std::vector<u8> data, int faceIndex) {
     im.lineGapEm = std::max(0.0f, float(face->height) - asc - desc) / im.unitsPerEm;
     im.hasKerning = FT_HAS_KERNING(face) != 0;
     im.id = FontSystem::Get().NextFontId();
+    // HarfBuzz reads the same bytes through its own OpenType loader (zero-copy; `data` never moves).
+    // Its scale stays at the default (units per em): shaped positions are scaled by size / upem.
+    im.hbBlob = hb_blob_create(reinterpret_cast<const char*>(im.data.data()), unsigned(im.data.size()),
+                               HB_MEMORY_MODE_READONLY, nullptr, nullptr);
+    im.hbFace = hb_face_create(im.hbBlob, unsigned(faceIndex));
+    im.hbFont = hb_font_create(im.hbFace);
+    hb_font_set_scale(im.hbFont, int(im.unitsPerEm), int(im.unitsPerEm));
+    im.hasColorLayers = hb_ot_color_has_layers(im.hbFace) && hb_ot_color_has_palettes(im.hbFace);
     return font;
 }
 
@@ -154,25 +170,16 @@ float Font::KerningEm(u32 leftGlyph, u32 rightGlyph) const {
 }
 
 float Font::MeasureWidth(std::string_view text, float size) const {
-    float width = 0.0f;
-    LayoutLine(*this, text, size, [&](size_t, size_t, u32, const GlyphRef&, float x, float adv) { width = x + adv; });
-    return width;
+    text::ParagraphShaper& shaper = text::ThreadShaper();
+    shaper.Analyze(*this, text, size);
+    return shaper.Width();
 }
 
 namespace {
 
-// One code point of a paragraph laid out on a single line (logical order).
-struct LaidChar {
-    u32 begin, end;  // byte range in the paragraph
-    u32 cp;
-    const Font* font;  // nullptr: nothing to draw (control characters, tab)
-    u32 glyph;
-    float x, advance;
-};
-
 struct BreakScratch {
-    std::vector<LaidChar> chars;
-    std::vector<TextLine> lines;  // Font::Measure
+    std::vector<TextLine> lines;          // Font::Measure
+    std::vector<PositionedGlyph> glyphs;  // Font::CaretOffset / HitTest
 };
 BreakScratch& GetBreakScratch() {
     static thread_local BreakScratch s;
@@ -180,12 +187,14 @@ BreakScratch& GetBreakScratch() {
 }
 
 // Lines of `text` ('\n' breaks, `maxWidth` > 0 wraps greedily at runs of spaces; a word longer than the
-// line is split between code points). Appends positioned glyphs of every line to `glyphs` when non-null.
+// line is split between code points). Every paragraph is shaped once; the shaped advances drive the
+// wrapping, and the glyphs of each line (visual order, appended to `glyphs` when non-null) reuse the
+// paragraph's shaping where the line boundaries allow it.
 void BreakText(const Font& font, std::string_view text, float size, float maxWidth, std::vector<TextLine>& out,
                std::vector<PositionedGlyph>* glyphs) {
     out.clear();
     if (glyphs) glyphs->clear();
-    std::vector<LaidChar>& chars = GetBreakScratch().chars;
+    text::ParagraphShaper& shaper = text::ThreadShaper();
     size_t pos = 0;
     for (;;) {
         size_t nl = text.find('\n', pos);
@@ -194,37 +203,32 @@ void BreakText(const Font& font, std::string_view text, float size, float maxWid
         if (contentEnd > pos && text[contentEnd - 1] == '\r') --contentEnd;
         std::string_view para = text.substr(pos, contentEnd - pos);
 
-        chars.clear();
-        LayoutLine(font, para, size, [&](size_t b, size_t e, u32 cp, const Font::GlyphRef& g, float x, float adv) {
-            chars.push_back({u32(b), u32(e), cp, g.font, g.index, x, adv});
-        });
-        // Emits the line with paragraph byte range [b, e) that starts at pen position x0.
-        size_t lineChar = 0;
-        auto emit = [&](size_t b, size_t e, float w, float x0) {
+        shaper.Analyze(font, para, size);
+        const std::vector<text::ShapedChar>& chars = shaper.Chars();
+        const bool rtl = (shaper.ParagraphLevel() & 1) != 0;
+        // Emits the line with paragraph byte range [b, e).
+        auto emit = [&](size_t b, size_t e, float w) {
             TextLine line{pos + b, pos + e, std::max(0.0f, w)};
+            line.rtl = rtl;
             if (glyphs) {
                 line.glyphBegin = u32(glyphs->size());
-                while (lineChar < chars.size() && chars[lineChar].begin < b) ++lineChar;
-                for (; lineChar < chars.size() && chars[lineChar].begin < e; ++lineChar) {
-                    const LaidChar& c = chars[lineChar];
-                    if (c.font) glyphs->push_back({c.font, c.glyph, c.x - x0, 0.0f, c.advance, u32(pos + c.begin)});
-                }
+                shaper.ShapeLine(b, e, u32(pos), *glyphs);
                 line.glyphEnd = u32(glyphs->size());
             }
             out.push_back(line);
         };
 
         if (maxWidth <= 0.0f) {
-            emit(0, para.size(), chars.empty() ? 0.0f : chars.back().x + chars.back().advance, 0.0f);
+            emit(0, para.size(), shaper.Width());
         } else {
             constexpr size_t npos = std::string_view::npos;
             size_t lineBegin = 0;
             float lineX0 = 0.0f;
             size_t breakEnd = npos, breakNext = npos;  // line end before / next line start after a space run
             float breakWidth = 0.0f, breakNextX = 0.0f;
-            float contentRight = 0.0f;  // right edge of the last non-space glyph on the current line
+            float contentRight = 0.0f;  // right edge of the last non-space character on the current line
             bool prevSpace = false;
-            for (const LaidChar& c : chars) {
+            for (const text::ShapedChar& c : chars) {
                 const size_t b = c.begin, e = c.end;
                 const float x = c.x, adv = c.advance;
                 bool isSpace = c.cp == ' ' || c.cp == '\t' || c.cp == 0x3000;
@@ -239,27 +243,28 @@ void BreakText(const Font& font, std::string_view text, float size, float maxWid
                     continue;  // trailing spaces never overflow
                 }
                 prevSpace = false;
-                if (x + adv - lineX0 > maxWidth && b > lineBegin) {
+                // Zero-advance characters (marks, the tail of a ligature) never start a line.
+                if (x + adv - lineX0 > maxWidth && b > lineBegin && adv > 0.0f) {
                     if (breakEnd != npos && breakEnd > lineBegin) {
-                        emit(lineBegin, breakEnd, breakWidth, lineX0);
+                        emit(lineBegin, breakEnd, breakWidth);
                         lineBegin = breakNext;
                         lineX0 = breakNextX;
                     } else {
-                        emit(lineBegin, b, x - lineX0, lineX0);
+                        emit(lineBegin, b, x - lineX0);
                         lineBegin = b;
                         lineX0 = x;
                     }
                     breakEnd = breakNext = npos;
                     // The word that moved down may still be too long for a whole line.
                     if (x + adv - lineX0 > maxWidth && b > lineBegin) {
-                        emit(lineBegin, b, x - lineX0, lineX0);
+                        emit(lineBegin, b, x - lineX0);
                         lineBegin = b;
                         lineX0 = x;
                     }
                 }
                 contentRight = x + adv;
             }
-            emit(lineBegin, para.size(), contentRight - lineX0, lineX0);
+            emit(lineBegin, para.size(), contentRight - lineX0);
         }
 
         if (nl == std::string_view::npos) break;
@@ -267,16 +272,101 @@ void BreakText(const Font& font, std::string_view text, float size, float maxWid
     }
 }
 
+// --- Caret geometry on one laid out line (glyphs in visual order) ------------------------------------
+size_t CountChars(std::string_view s, size_t b, size_t e) {
+    size_t n = 0;
+    for (size_t i = b; i < e && i < s.size(); i = utf8::Next(s, i)) ++n;
+    return n;
+}
+
+size_t AdvanceChars(std::string_view s, size_t b, size_t k, size_t e) {
+    size_t i = b;
+    for (; k > 0 && i < e && i < s.size(); --k) i = utf8::Next(s, i);
+    return std::min(i, e);
+}
+
+// End of the cluster starting at `cs`: the next cluster start on the line, else the line end.
+size_t ClusterEnd(std::span<const PositionedGlyph> g, size_t cs, size_t lineEnd) {
+    size_t ce = lineEnd;
+    for (const PositionedGlyph& p : g)
+        if (p.cluster > cs && p.cluster < ce) ce = p.cluster;
+    return ce;
+}
+
+// Horizontal extent of the glyphs of cluster `cs` (pen positions and advances).
+void ClusterBox(std::span<const PositionedGlyph> g, size_t cs, float& x0, float& x1, bool& rtl) {
+    x0 = 1e30f;
+    x1 = -1e30f;
+    rtl = false;
+    for (const PositionedGlyph& p : g) {
+        if (p.cluster != cs) continue;
+        if (x1 < x0) rtl = p.rtl;
+        x0 = std::min(x0, p.x);
+        x1 = std::max(x1, p.x + p.advance);
+    }
+    if (x1 < x0) x0 = x1 = 0.0f;
+}
+
+float CaretXInLine(std::string_view text, const TextLine& line, std::span<const PositionedGlyph> g, size_t index) {
+    if (g.empty()) return 0.0f;
+    index = std::max(index, line.begin);
+    float x0, x1;
+    bool rtl;
+    if (index >= line.end) {
+        // After the logically last cluster: its trailing edge.
+        size_t last = 0;
+        for (const PositionedGlyph& p : g) last = std::max<size_t>(last, p.cluster);
+        ClusterBox(g, last, x0, x1, rtl);
+        return rtl ? x0 : x1;
+    }
+    size_t cs = 0;
+    bool found = false;
+    for (const PositionedGlyph& p : g) {
+        if (p.cluster <= index && (!found || p.cluster > cs)) {
+            cs = p.cluster;
+            found = true;
+        }
+    }
+    if (!found) {  // before the first cluster
+        cs = ~size_t(0);
+        for (const PositionedGlyph& p : g) cs = std::min<size_t>(cs, p.cluster);
+        index = cs;
+    }
+    const size_t ce = ClusterEnd(g, cs, line.end);
+    ClusterBox(g, cs, x0, x1, rtl);
+    const size_t n = std::max<size_t>(1, CountChars(text, cs, ce));
+    const float f = float(CountChars(text, cs, index)) / float(n);  // inside a ligature: interpolated
+    return rtl ? x1 - (x1 - x0) * f : x0 + (x1 - x0) * f;
+}
+
+size_t HitTestInLine(std::string_view text, const TextLine& line, std::span<const PositionedGlyph> g, float x) {
+    if (g.empty()) return line.begin;
+    // Clusters in visual order: the first one whose right edge is past `x` (else the last one).
+    size_t pick = g.size() - 1;
+    for (size_t i = 0; i < g.size(); ++i) {
+        if (x < g[i].x + g[i].advance) {
+            pick = i;
+            break;
+        }
+    }
+    const size_t cs = g[pick].cluster;
+    float x0, x1;
+    bool rtl;
+    ClusterBox(g, cs, x0, x1, rtl);
+    const size_t ce = ClusterEnd(g, cs, line.end);
+    const size_t n = CountChars(text, cs, ce);
+    const float t = x1 > x0 ? Clamp((x - x0) / (x1 - x0), 0.0f, 1.0f) : 0.0f;
+    const size_t k = size_t(std::lround((rtl ? 1.0f - t : t) * float(n)));
+    return AdvanceChars(text, cs, k, ce);
+}
+
 } // namespace
 
 float LayoutRun(const Font& font, std::string_view text, float size, std::vector<PositionedGlyph>& out) {
     out.clear();
-    float width = 0.0f;
-    LayoutLine(font, text, size, [&](size_t b, size_t, u32, const Font::GlyphRef& g, float x, float adv) {
-        if (g.font) out.push_back({g.font, g.index, x, 0.0f, adv, u32(b)});
-        width = x + adv;
-    });
-    return width;
+    text::ParagraphShaper& shaper = text::ThreadShaper();
+    shaper.Analyze(font, text, size);
+    return shaper.ShapeLine(0, text.size(), 0, out);
 }
 
 Vec2 Font::Measure(std::string_view text, float size, float maxWidth) const {
@@ -292,20 +382,15 @@ void Font::BreakLines(std::string_view text, float size, float maxWidth, std::ve
 }
 
 float Font::CaretOffset(std::string_view text, float size, size_t index) const {
-    float result = -1.0f, end = 0.0f;
-    LayoutLine(*this, text, size, [&](size_t b, size_t, u32, const GlyphRef&, float x, float adv) {
-        if (result < 0.0f && b >= index) result = x;
-        end = x + adv;
-    });
-    return result >= 0.0f ? result : end;
+    std::vector<PositionedGlyph>& g = GetBreakScratch().glyphs;
+    LayoutRun(*this, text, size, g);
+    return CaretXInLine(text, TextLine{0, text.size()}, g, index);
 }
 
 size_t Font::HitTest(std::string_view text, float size, float x) const {
-    size_t result = std::string_view::npos;
-    LayoutLine(*this, text, size, [&](size_t b, size_t, u32, const GlyphRef&, float gx, float adv) {
-        if (result == std::string_view::npos && x < gx + adv * 0.5f) result = b;
-    });
-    return result == std::string_view::npos ? text.size() : result;
+    std::vector<PositionedGlyph>& g = GetBreakScratch().glyphs;
+    LayoutRun(*this, text, size, g);
+    return std::min(HitTestInLine(text, TextLine{0, text.size()}, g, x), text.size());
 }
 
 // ===========================================================================
@@ -343,6 +428,26 @@ void TextLayout::Clear() {
     extent_ = {};
     lines_.clear();
     glyphs_.clear();
+}
+
+size_t TextLayout::LineOf(size_t index) const {
+    for (size_t i = 0; i + 1 < lines_.size(); ++i)
+        if (index < lines_[i + 1].begin) return i;
+    return lines_.empty() ? 0 : lines_.size() - 1;
+}
+
+float TextLayout::CaretX(size_t index) const {
+    if (lines_.empty()) return 0.0f;
+    const TextLine& l = lines_[LineOf(index)];
+    return CaretXInLine(text_, l, std::span<const PositionedGlyph>(glyphs_.data() + l.glyphBegin, l.glyphEnd - l.glyphBegin),
+                        index);
+}
+
+size_t TextLayout::HitTest(float x, size_t line) const {
+    if (lines_.empty()) return 0;
+    const TextLine& l = lines_[std::min(line, lines_.size() - 1)];
+    return HitTestInLine(text_, l, std::span<const PositionedGlyph>(glyphs_.data() + l.glyphBegin, l.glyphEnd - l.glyphBegin),
+                         x);
 }
 
 // ===========================================================================
