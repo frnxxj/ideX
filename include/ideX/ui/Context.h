@@ -102,6 +102,8 @@ public:
     Animator& GetAnimator() { return animator_; }
     double Time() const;     // seconds (platform clock when available)
     u64 FrameIndex() const { return frame_; }
+    // Group-opacity layers recorded by the last Render() (see Widget::groupOpacity).
+    int GroupLayerCount() const { return groupLayers_; }
 
     // Called by ~Widget / Widget::Remove (internal).
     void WidgetDestroyed(Widget* w);
@@ -163,6 +165,7 @@ private:
     double wakeAt_ = -1.0;
     double time_ = 0.0;
     u64 frame_ = 0;
+    int groupLayers_ = 0;
 };
 
 } // namespace ideX::ui

@@ -715,6 +715,60 @@ static void BuildGallery(Widget* root) {
     root->Add<Window>("Window", Vec2{200.0f, 40.0f}, Vec2{180.0f, 120.0f})->Add<Label>("inside");
 }
 
+// Group opacity: a fading container is one layer; leaves and the opt-out multiply per primitive.
+static int CountCmds(const DrawList& dl, DrawCmdType type, float* opacity = nullptr) {
+    int n = 0;
+    for (const DrawCmd& c : dl.Cmds())
+        if (c.type == type) {
+            ++n;
+            if (opacity) *opacity = c.layer.opacity;
+        }
+    return n;
+}
+
+TEST(Render_GroupOpacity) {
+    Fixture f;
+    auto* panel = f.root->Add<Panel>(Panel::Variant::Card);
+    panel->layout.mode = LayoutMode::Stack;
+    panel->layout.width = 200;
+    auto* a = panel->Add<Panel>(Panel::Variant::Card);
+    a->layout.width = 120;
+    a->layout.height = 80;
+    auto* b = panel->Add<Panel>(Panel::Variant::Card);
+    b->layout.width = 80;
+    b->layout.height = 60;
+    f.Frame();
+    CHECK(CountCmds(f.ctx.Render(), DrawCmdType::PushLayer) == 0);  // opaque: no layers
+
+    panel->opacity = 0.5f;
+    f.Frame();
+    float layerOpacity = 0.0f;
+    const DrawList& dl = f.ctx.Render();
+    CHECK(CountCmds(dl, DrawCmdType::PushLayer, &layerOpacity) == 1);
+    CHECK(CountCmds(dl, DrawCmdType::PopLayer) == 1);
+    CHECK_NEAR(layerOpacity, 0.5f, 1e-4f);
+    CHECK(f.ctx.GroupLayerCount() == 1);
+    // The layer covers the subtree (plus room for shadows), not the whole viewport.
+    for (const DrawCmd& c : dl.Cmds())
+        if (c.type == DrawCmdType::PushLayer) CHECK(c.rect.Contains(panel->Bounds().Center()) && c.rect.w < 400.0f);
+
+    // A fading leaf stays on the per-primitive path.
+    panel->opacity = 1.0f;
+    b->opacity = 0.5f;
+    f.Frame();
+    CHECK(CountCmds(f.ctx.Render(), DrawCmdType::PushLayer) == 0);
+
+    // Opt-out, and subtrees with backdrop blur (a layer has nothing behind it to blur).
+    panel->opacity = 0.5f;
+    panel->groupOpacity = false;
+    f.Frame();
+    CHECK(CountCmds(f.ctx.Render(), DrawCmdType::PushLayer) == 0);
+    panel->groupOpacity = true;
+    a->variant = Panel::Variant::Glass;
+    f.Frame();
+    CHECK(CountCmds(f.ctx.Render(), DrawCmdType::PushLayer) == 0);
+}
+
 TEST(Render_FullTreeIsBalanced) {
     Fixture f({800.0f, 600.0f});
     BuildGallery(f.root);
