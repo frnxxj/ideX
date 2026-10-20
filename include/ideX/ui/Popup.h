@@ -19,6 +19,8 @@ enum class Placement : u8 { Below, Above, Right, Left, AtPoint };
 // ---------------------------------------------------------------------------
 class Popup : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Popup, Widget)
+
     Popup();
     ~Popup() override;
 

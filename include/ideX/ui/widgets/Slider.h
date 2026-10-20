@@ -11,6 +11,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class Slider : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Slider, Widget)
+
     Slider(float min = 0.0f, float max = 1.0f, float value = 0.0f);
 
     float min, max;

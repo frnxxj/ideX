@@ -15,6 +15,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class TextBox : public Widget {
 public:
+    IDEX_WIDGET_TYPE(TextBox, Widget)
+
     explicit TextBox(std::string text = {}, std::string placeholder = {});
 
     std::string placeholder;

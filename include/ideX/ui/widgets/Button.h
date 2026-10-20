@@ -20,6 +20,8 @@ enum class ButtonVariant : u8 {
 // ---------------------------------------------------------------------------
 class Button : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Button, Widget)
+
     explicit Button(std::string text = {}, ButtonVariant variant = ButtonVariant::Secondary);
 
     std::string text;

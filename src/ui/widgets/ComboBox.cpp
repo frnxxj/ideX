@@ -13,6 +13,8 @@ namespace ideX::ui {
 // One row of the drop-down list.
 class ComboItem final : public Widget {
 public:
+    IDEX_WIDGET_TYPE(ComboItem, Widget)
+
     ComboItem(ComboBox* owner, int index) : owner_(owner), index_(index) {
         cursor = Cursor::Hand;
         layout.padding = EdgeInsets(10.0f, 5.0f);
@@ -80,7 +82,7 @@ ComboBox::~ComboBox() {
         popup_->onClose = nullptr;
         if (list_)
             for (auto& c : list_->Content()->Children())
-                if (auto* item = dynamic_cast<ComboItem*>(c.get())) item->Detach();
+                if (auto* item = WidgetCast<ComboItem>(c.get())) item->Detach();
         popup_->Remove();
     }
 }
@@ -113,7 +115,7 @@ void ComboBox::Open() {
     list_->layout.maxHeight = maxPopupHeight;
     // Rebuild the rows (items may have changed since the last time).
     for (auto& c : list_->Content()->Children())
-        if (auto* item = dynamic_cast<ComboItem*>(c.get())) item->Detach();
+        if (auto* item = WidgetCast<ComboItem>(c.get())) item->Detach();
     list_->Content()->ClearChildren();
     for (int i = 0; i < int(items.size()); ++i) list_->Add<ComboItem>(this, i);
     highlight_ = selected_;

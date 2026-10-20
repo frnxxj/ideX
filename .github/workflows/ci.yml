@@ -64,8 +64,8 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
           call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           mkdir out
-          rem Add /GR- here once RTTI is gone from the library (issue #1).
-          cl /nologo /c /std:c++20 /EHsc /W4 /WX /permissive- /Iinclude /Ithird_party\freetype\include /Foout\ src\ideX.cpp src\ideX_harfbuzz.cpp src\ideX_win32.cpp src\ideX_dx11.cpp src\ideX_app.cpp examples\dropin_dx11\main.cpp || exit /b 1
+          rem /GR- /we4541: the library must not need RTTI (issue #1); games often compile without it.
+          cl /nologo /c /std:c++20 /EHsc /GR- /we4541 /W4 /WX /permissive- /Iinclude /Ithird_party\freetype\include /Foout\ src\ideX.cpp src\ideX_harfbuzz.cpp src\ideX_win32.cpp src\ideX_dx11.cpp src\ideX_app.cpp examples\dropin_dx11\main.cpp || exit /b 1
           cl /nologo /c /Ithird_party\freetype\include /Foout\ src\ideX_freetype.c || exit /b 1
           link /nologo /out:out\dropin_dx11.exe out\main.obj out\ideX.obj out\ideX_harfbuzz.obj out\ideX_win32.obj out\ideX_dx11.obj out\ideX_freetype.obj || exit /b 1
 

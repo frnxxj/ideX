@@ -38,7 +38,7 @@ public:
             if (!c->visible || c->IsRemoved()) continue;
             Vec2 s = c->Measure(content.Size());
             Vec2 pos;
-            if (auto* popup = dynamic_cast<Popup*>(c)) {
+            if (auto* popup = WidgetCast<Popup>(c)) {
                 pos = popup->ComputePosition(s, content.Size());
             } else {
                 pos = c->layout.position;

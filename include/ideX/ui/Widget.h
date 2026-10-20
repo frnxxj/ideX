@@ -59,6 +59,37 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// Widget type tags: RTTI-free type queries (work with /GR- and -fno-rtti).
+//
+// A widget class that should be recognisable at run time declares its type with
+// IDEX_WIDGET_TYPE(Class, Base) in its public section; WidgetCast<T>() and
+// Widget::FindById<T>() then work without dynamic_cast:
+//
+//     class Gauge : public ui::Widget {
+//     public:
+//         IDEX_WIDGET_TYPE(Gauge, ui::Widget)
+//         ...
+//     };
+//     if (auto* g = ui::WidgetCast<Gauge>(widget)) ...
+//
+// The tag is the address of a function-local static: unique per class within the
+// program (the library is linked statically). Classes without the macro still
+// match the queries of their nearest declared base.
+// ---------------------------------------------------------------------------
+using WidgetType = const void*;
+
+#define IDEX_WIDGET_TYPE(Class, Base)                                   \
+    using IdexWidgetSelf = Class;                                       \
+    static ::ideX::ui::WidgetType StaticWidgetType() {                  \
+        static const char idexTypeTag = 0;                              \
+        return &idexTypeTag;                                            \
+    }                                                                   \
+    bool IsWidgetType(::ideX::ui::WidgetType t) const override {        \
+        return t == StaticWidgetType() || Base::IsWidgetType(t);        \
+    }                                                                   \
+    const char* TypeName() const override { return #Class; }
+
+// ---------------------------------------------------------------------------
 // Widget: a node of the retained UI tree.
 //
 //     auto* row = root->Add<Widget>();
@@ -106,10 +137,20 @@ public:
     Context* GetContext() const { return context_; }
     // First descendant (or this) with the given id.
     Widget* FindById(std::string_view id);
+    // Same, and only when it is a T (T must declare IDEX_WIDGET_TYPE, see WidgetCast).
     template <class T>
-    T* FindById(std::string_view id) {
-        return dynamic_cast<T*>(FindById(id));
+    T* FindById(std::string_view id);
+
+    // --- Type queries (see IDEX_WIDGET_TYPE) ----------------------------------------------
+    using IdexWidgetSelf = Widget;
+    static WidgetType StaticWidgetType() {
+        static const char idexTypeTag = 0;
+        return &idexTypeTag;
     }
+    // True when this widget is of the class tagged `t` or derives from it.
+    virtual bool IsWidgetType(WidgetType t) const { return t == StaticWidgetType(); }
+    // Class name of the most derived class that declares IDEX_WIDGET_TYPE.
+    virtual const char* TypeName() const { return "Widget"; }
     // Z-order among siblings (later siblings paint on top).
     void BringToFront();
     void SendToBack();
@@ -256,5 +297,24 @@ private:
     bool pressed_ = false;
     bool focused_ = false;
 };
+
+// Checked downcast without RTTI: `w` as a T when it is one (or derives from T), else nullptr.
+template <class T>
+    requires std::derived_from<T, Widget>
+T* WidgetCast(Widget* w) {
+    static_assert(std::is_same_v<typename T::IdexWidgetSelf, T>,
+                  "WidgetCast<T>: T must declare IDEX_WIDGET_TYPE(T, Base) in its class body");
+    return w && w->IsWidgetType(T::StaticWidgetType()) ? static_cast<T*>(w) : nullptr;
+}
+template <class T>
+    requires std::derived_from<T, Widget>
+const T* WidgetCast(const Widget* w) {
+    return WidgetCast<T>(const_cast<Widget*>(w));
+}
+
+template <class T>
+T* Widget::FindById(std::string_view wantedId) {
+    return WidgetCast<T>(FindById(wantedId));
+}
 
 } // namespace ideX::ui

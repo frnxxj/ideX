@@ -20,6 +20,9 @@ public:
     virtual float TotalDuration() const = 0;
     // Renders the state at `time` seconds from the item start (time may be < 0 or past the end).
     virtual void Seek(float time) = 0;
+    // The item as an animator node when it can also play on its own (Tween, Timeline), else nullptr.
+    // Lets a Timeline stop items it takes over without RTTI.
+    virtual AnimNode* AsAnimNode() { return nullptr; }
 };
 
 // ---------------------------------------------------------------------------
@@ -105,6 +108,7 @@ public:
         if (repeat_ < 0) return std::numeric_limits<float>::infinity();
         return delay_ + duration_ * float(repeat_ + 1);
     }
+    AnimNode* AsAnimNode() override { return this; }
 
     void Seek(float time) override {
         time_ = time;

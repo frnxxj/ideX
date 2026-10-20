@@ -11,6 +11,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class Tooltip : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Tooltip, Widget)
+
     Tooltip();
 
     void Show(std::string_view text, Vec2 screenPos);

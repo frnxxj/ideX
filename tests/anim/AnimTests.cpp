@@ -444,6 +444,25 @@ TEST(Timeline_SpeedReverseRepeat) {
     CHECK_NEAR(y, 0.0f, 1e-4f);
 }
 
+// A playing tween placed on a timeline is stopped: the timeline drives it from now on (no RTTI involved).
+TEST(Timeline_TakesOverPlayingItems) {
+    Animator animator;
+    float x = 0.0f;
+    Tween<float> tw(0.0f, 1.0f, 1.0f, Easing::Linear());
+    tw.Bind(&x);
+    tw.Play(&animator);
+    CHECK(tw.IsActive());
+    Timeline tl;
+    tl.Then(tw);
+    CHECK(!tw.IsActive());
+    Timeline inner;
+    inner.Play(&animator);
+    tl.Then(inner);
+    CHECK(!inner.IsActive());
+    TimelineItem& asItem = tw;
+    CHECK(asItem.AsAnimNode() == static_cast<AnimNode*>(&tw));
+}
+
 TEST(Timeline_Nested) {
     Animator animator;
     float x = 0.0f, y = 0.0f;

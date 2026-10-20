@@ -9,6 +9,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class Toggle : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Toggle, Widget)
+
     explicit Toggle(std::string text = {}, bool on = false);
 
     std::string text;

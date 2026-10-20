@@ -95,6 +95,7 @@ public:
     // Length of one iteration.
     float Duration() const { return end_; }
     float TotalDuration() const override;
+    AnimNode* AsAnimNode() override { return this; }
     float Progress() const;
 
     std::function<void()> onComplete;

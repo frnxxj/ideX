@@ -337,6 +337,37 @@ TEST(Focus_TabNavigation) {
     CHECK(f.ctx.Focused() == nullptr);
 }
 
+// RTTI-free type queries: WidgetCast / FindById<T> / TypeName through IDEX_WIDGET_TYPE.
+class FancyButton : public Button {
+public:
+    IDEX_WIDGET_TYPE(FancyButton, Button)
+    using Button::Button;
+};
+
+TEST(Widget_TypeTags) {
+    Fixture f;
+    auto* plain = f.root->Add<Widget>();
+    auto* button = f.root->Add<Button>("b");
+    auto* fancy = f.root->Add<FancyButton>("f");
+    fancy->id = "fancy";
+    button->id = "button";
+    CHECK(WidgetCast<Button>(button) == button);
+    CHECK(WidgetCast<Button>(fancy) == fancy);            // derived classes match their bases
+    CHECK(WidgetCast<FancyButton>(button) == nullptr);
+    CHECK(WidgetCast<Button>(plain) == nullptr);
+    CHECK(WidgetCast<Widget>(plain) == plain);
+    CHECK(WidgetCast<Label>(static_cast<Widget*>(nullptr)) == nullptr);
+    CHECK(f.root->FindById<FancyButton>("fancy") == fancy);
+    CHECK(f.root->FindById<Button>("fancy") == fancy);
+    CHECK(f.root->FindById<FancyButton>("button") == nullptr);
+    CHECK(f.root->FindById<Slider>("button") == nullptr);
+    CHECK(std::string(fancy->TypeName()) == "FancyButton");
+    CHECK(std::string(plain->TypeName()) == "Widget");
+    const Widget* cw = button;
+    CHECK(WidgetCast<Button>(cw) == button);
+    CHECK(Button::StaticWidgetType() != FancyButton::StaticWidgetType());
+}
+
 TEST(Tree_DeferredRemoval) {
     Fixture f;
     auto* list = f.root->Add<Widget>();
@@ -392,10 +423,10 @@ TEST(Popup_ComboBox) {
     f.Settle(1.0f);
     Popup* popup = nullptr;
     for (auto& c : f.ctx.Overlay()->Children())
-        if (auto* p = dynamic_cast<Popup*>(c.get())) popup = p;
+        if (auto* p = WidgetCast<Popup>(c.get())) popup = p;
     CHECK(popup && popup->IsOpen());
     if (popup) {
-        auto* sv = dynamic_cast<ScrollView*>(popup->Child(0));
+        auto* sv = WidgetCast<ScrollView>(popup->Child(0));
         CHECK(sv != nullptr);
         if (sv) {
             Widget* row = nullptr;
@@ -418,7 +449,7 @@ TEST(Popup_ComboBox) {
     f.Click(combo->Bounds().Center());
     combo->Remove();
     f.Settle(0.5f);
-    for (auto& c : f.ctx.Overlay()->Children()) CHECK(dynamic_cast<Popup*>(c.get()) == nullptr || c->IsRemoved());
+    for (auto& c : f.ctx.Overlay()->Children()) CHECK(WidgetCast<Popup>(c.get()) == nullptr || c->IsRemoved());
 }
 
 TEST(TextBox_Editing) {
@@ -581,7 +612,7 @@ TEST(Redraw_IdleAndContinuous) {
     f.Settle(1.5f);
     Widget* tip = nullptr;
     for (auto& c : f.ctx.Overlay()->Children())
-        if (auto* t = dynamic_cast<Tooltip*>(c.get())) tip = t;
+        if (auto* t = WidgetCast<Tooltip>(c.get())) tip = t;
     CHECK(tip && tip->visible && static_cast<Tooltip*>(tip)->Text() == "tip");
     CHECK(!f.ctx.NeedsRedraw());
     f.Move({390.0f, 290.0f});
@@ -617,7 +648,7 @@ TEST(Tooltip_SuppressedAfterClick) {
     f.Click(b->Bounds().Center());
     f.Settle(1.5f);
     for (auto& c : f.ctx.Overlay()->Children())
-        if (auto* t = dynamic_cast<Tooltip*>(c.get())) CHECK(!t->IsShown() && !t->visible);
+        if (auto* t = WidgetCast<Tooltip>(c.get())) CHECK(!t->IsShown() && !t->visible);
     // Leaving and coming back shows it again.
     f.Move({390.0f, 290.0f});
     f.Frame();
@@ -625,7 +656,7 @@ TEST(Tooltip_SuppressedAfterClick) {
     f.Settle(1.5f);
     bool shown = false;
     for (auto& c : f.ctx.Overlay()->Children())
-        if (auto* t = dynamic_cast<Tooltip*>(c.get())) shown = t->IsShown();
+        if (auto* t = WidgetCast<Tooltip>(c.get())) shown = t->IsShown();
     CHECK(shown);
 }
 
@@ -653,7 +684,7 @@ TEST(Tooltip_ComboInsideTabsScroll) {
     f.Settle(1.5f);
     CHECK(combo->IsOpen());
     for (auto& c : f.ctx.Overlay()->Children())
-        if (auto* t = dynamic_cast<Tooltip*>(c.get())) {
+        if (auto* t = WidgetCast<Tooltip>(c.get())) {
             CHECK(!t->IsShown());
             if (t->IsShown()) std::printf("  tooltip shown: %s\n", t->Text().c_str());
         }

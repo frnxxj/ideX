@@ -10,6 +10,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class Checkbox : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Checkbox, Widget)
+
     explicit Checkbox(std::string text = {}, bool checked = false);
 
     std::string text;

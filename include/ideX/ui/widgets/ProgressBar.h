@@ -12,6 +12,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class ProgressBar : public Widget {
 public:
+    IDEX_WIDGET_TYPE(ProgressBar, Widget)
+
     explicit ProgressBar(float value = 0.0f);
 
     bool indeterminate = false;
@@ -36,6 +38,8 @@ private:
 // ---------------------------------------------------------------------------
 class Spinner : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Spinner, Widget)
+
     explicit Spinner(float size = 24.0f);
 
     float size;

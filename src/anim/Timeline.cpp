@@ -8,7 +8,7 @@ namespace ideX {
 
 void Timeline::Insert(TimelineItem& item, float start) {
     // A timeline drives its items through Seek(); they must not also run on their own.
-    if (auto* node = dynamic_cast<AnimNode*>(&item)) node->Stop();
+    if (AnimNode* node = item.AsAnimNode()) node->Stop();
     auto it = std::upper_bound(entries_.begin(), entries_.end(), start,
                                [](float s, const Entry& e) { return s < e.start; });
     entries_.insert(it, Entry{&item, start});

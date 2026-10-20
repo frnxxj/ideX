@@ -10,6 +10,8 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 class Panel : public Widget {
 public:
+    IDEX_WIDGET_TYPE(Panel, Widget)
+
     enum class Variant : u8 {
         Plain,    // no background (pure layout container)
         Surface,  // flat surface with a hairline border
