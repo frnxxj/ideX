@@ -24,6 +24,7 @@ class DrawList;
 namespace ideX::ui {
 
 class Context;
+class Menu;
 class Widget;
 
 // ---------------------------------------------------------------------------
@@ -167,6 +168,8 @@ public:
     bool hitTestChildren = true;  // false: the whole subtree is invisible to the mouse
     Cursor cursor = Cursor::Arrow;
     std::string tooltip;
+    // Opened on right click (and Shift+F10 while focused) over this widget or its descendants.
+    std::shared_ptr<Menu> contextMenu;
 
     // Visual-only properties (do not affect layout).
     float opacity = 1.0f;

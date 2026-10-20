@@ -36,6 +36,7 @@ public:
     bool password = false;
     u32 passwordChar = 0x2022;  // bullet
     size_t undoLimit = 200;     // undo steps kept
+    bool frameless = false;     // no background / border / focus glow (embedded in other controls)
     std::function<void(const std::string&)> onChange;
     std::function<void(const std::string&)> onSubmit;  // Enter (Ctrl+Enter in multiline mode)
 

@@ -63,6 +63,7 @@ int main(int argc, char** argv) {
     auto* tabs = root->Add<Tabs>();
     tabs->layout.height = Length::Fill();
     demo::BuildWidgetsPage(tabs->AddTab("Widgets"), ctx);
+    demo::BuildControlsPage(tabs->AddTab("Controls"), ctx);
     demo::BuildDrawListPage(tabs->AddTab("DrawList"));
     demo::BuildEffectsPage(tabs->AddTab("Effects"));
     demo::BuildAnimationsPage(tabs->AddTab("Animations"));

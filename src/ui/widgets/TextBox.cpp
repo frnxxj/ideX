@@ -472,7 +472,9 @@ void TextBox::OnPaint(DrawList& dl) {
     float hover = state_.hover.Value();
     CornerRadii radii = CornerRadii(t.radius).Fitted(r.w, r.h);
 
-    if (style.IsEmpty()) {
+    if (frameless) {
+        // The owning control draws the frame.
+    } else if (style.IsEmpty()) {
         if (glow > 0.01f) dl.StrokeRect(r.Expanded(3.0f), t.accent.WithAlpha(0.22f * glow), 3.0f, radii + CornerRadii(3.0f));
         BoxStyle box;
         box.Radius(radii)
