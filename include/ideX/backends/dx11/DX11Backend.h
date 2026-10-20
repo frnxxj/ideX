@@ -105,6 +105,7 @@ public:
         u32 blurPasses = 0;
         u32 backdrops = 0;
         u32 layers = 0;
+        u64 layerTextureBytes = 0;  // memory of the pooled layer render targets after the frame
     };
     // Statistics of the last Execute().
     const Stats& LastStats() const;

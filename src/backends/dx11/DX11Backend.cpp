@@ -44,8 +44,10 @@ struct FrameConstants {
     float backdropInvSize[2];
     float backdropUvMin[2];
     float backdropUvMax[2];
+    float targetOrigin[2];  // device px of the current target's texel (0, 0) (layers are region-sized)
+    float pad0[2];
 };
-static_assert(sizeof(FrameConstants) == 48);
+static_assert(sizeof(FrameConstants) == 64);
 
 struct BlurConstants {
     float uvScale[2];
@@ -376,6 +378,8 @@ struct Target {
     DXGI_FORMAT viewFormat = DXGI_FORMAT_UNKNOWN;  // RTV format
     UINT samples = 1;
     int w = 0, h = 0;  // size of the viewed mip
+    int ox = 0, oy = 0;      // device px of texel (0, 0): layer textures cover only their region
+    int vpW = 0, vpH = 0;    // viewport for drawing the UI (the frame size for the main target)
 };
 
 bool DescribeTarget(ID3D11RenderTargetView* rtv, Target& t) {
@@ -609,10 +613,16 @@ struct Backend::Impl {
     // Output target (not owned).
     ID3D11RenderTargetView* targetRtv = nullptr;
     int targetW = 0, targetH = 0;
-    int viewportW = 0, viewportH = 0;  // frame size in device px (drives the DIP -> clip transform)
 
     // Pools.
-    std::vector<PoolTexture> layerPool;  // one per nesting depth, full target size
+    // Layer render targets, sized to the layers' regions (in size buckets) and shared by all depths.
+    struct LayerSlot {
+        PoolTexture tex;
+        bool inUse = false;
+        u64 lastUsed = 0;  // Execute count
+    };
+    std::vector<LayerSlot> layerPool;
+    u64 executeCount = 0;
     BlurChain backdropChain, layerChain;
     PoolTexture backdropCopy, parentCopy, resolveTex;
     PoolTexture srgbProxy;  // UNORM stand-in for a host target typed _SRGB (see Execute)
@@ -648,8 +658,10 @@ struct Backend::Impl {
     void BlurPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* src, int srcTexW, int srcTexH, int sx, int sy, int sw,
                   int sh, const PoolTexture& dst, int dw, int dh, float offset);
     void CaptureBackdrop(const Target& t, const DrawCmd& cmd);
-    void Composite(const Target& parent, const PoolTexture& layer, const RectI& region, const LayerDesc& desc,
+    void Composite(const Target& parent, const Target& layer, const PoolTexture& tex, const LayerDesc& desc,
                    float blurRadius);
+    int AcquireLayerTexture(int w, int h);
+    void TrimLayerPool();
 };
 
 bool Backend::Impl::Init() {
@@ -849,8 +861,13 @@ void Backend::Impl::BindMainPipeline(const Target& t) {
     ctx->PSSetShaderResources(0, 4, nullSrv);
     ctx->OMSetRenderTargets(1, &t.rtv, nullptr);
 
-    D3D11_VIEWPORT vp{0, 0, (float)viewportW, (float)viewportH, 0, 1};
+    D3D11_VIEWPORT vp{0, 0, (float)t.vpW, (float)t.vpH, 0, 1};
     ctx->RSSetViewports(1, &vp);
+    frameConsts.invTarget[0] = 1.0f / (float)t.vpW;
+    frameConsts.invTarget[1] = 1.0f / (float)t.vpH;
+    frameConsts.targetOrigin[0] = (float)t.ox;
+    frameConsts.targetOrigin[1] = (float)t.oy;
+    WriteCB(frameCB.Get(), frameConsts);
     ctx->RSSetState(rasterizer.Get());
     ctx->OMSetBlendState(blendPremul.Get(), nullptr, 0xFFFFFFFFu);
     ctx->OMSetDepthStencilState(depthOff.Get(), 0);
@@ -973,11 +990,43 @@ const PoolTexture* Backend::Impl::Blur(BlurChain& chain, ID3D11ShaderResourceVie
     return &chain.levels[0];
 }
 
+// A free layer texture of at least w x h (the smallest that fits), or a new one in the size bucket of
+// w x h. Buckets let layers of similar size share textures across frames. Returns the slot, -1 on failure.
+int Backend::Impl::AcquireLayerTexture(int w, int h) {
+    int best = -1;
+    for (size_t i = 0; i < layerPool.size(); ++i) {
+        const LayerSlot& s = layerPool[i];
+        if (s.inUse || s.tex.w < w || s.tex.h < h) continue;
+        if (best < 0 || s.tex.w * s.tex.h < layerPool[size_t(best)].tex.w * layerPool[size_t(best)].tex.h) best = (int)i;
+    }
+    if (best < 0) {
+        auto bucket = [](int v) { return RoundUp(v, v <= 256 ? 32 : v <= 1024 ? 128 : 256); };
+        LayerSlot slot;
+        if (!EnsurePoolTexture(device.Get(), slot.tex, bucket(w), bucket(h), DXGI_FORMAT_R8G8B8A8_UNORM,
+                               DXGI_FORMAT_R8G8B8A8_UNORM, true, true))
+            return -1;
+        layerPool.push_back(std::move(slot));
+        best = (int)layerPool.size() - 1;
+    }
+    layerPool[size_t(best)].inUse = true;
+    layerPool[size_t(best)].lastUsed = executeCount;
+    return best;
+}
+
+// Frees layer textures no frame has used for a while (e.g. after a large layer went away).
+void Backend::Impl::TrimLayerPool() {
+    constexpr u64 kKeepFrames = 120;
+    std::erase_if(layerPool, [&](const LayerSlot& s) { return !s.inUse && executeCount - s.lastUsed > kKeepFrames; });
+}
+
 void Backend::Impl::CaptureBackdrop(const Target& t, const DrawCmd& cmd) {
     stats.backdrops++;
     const float sigma = cmd.blurRadius * 0.5f;
-    // Grow the copied region so the kernel sees real content around the visible area.
-    RectI region = ToRectI(cmd.rect, std::ceil(3.0f * sigma), t.w, t.h);
+    // Grow the copied region so the kernel sees real content around the visible area. cmd.rect is in device
+    // px; the target may be a layer texture that covers only its region (origin t.ox, t.oy).
+    const Rect local =
+        cmd.rect.IsEmpty() ? cmd.rect : Rect(cmd.rect.x - (float)t.ox, cmd.rect.y - (float)t.oy, cmd.rect.w, cmd.rect.h);
+    RectI region = ToRectI(local, std::ceil(3.0f * sigma), t.w, t.h);
     backdropSrv = nullptr;
     if (region.Empty()) return;
 
@@ -992,8 +1041,8 @@ void Backend::Impl::CaptureBackdrop(const Target& t, const DrawCmd& cmd) {
             result = blurred;
     }
     backdropSrv = result->srv.Get();
-    frameConsts.backdropOrigin[0] = (float)region.x0;
-    frameConsts.backdropOrigin[1] = (float)region.y0;
+    frameConsts.backdropOrigin[0] = (float)(region.x0 + t.ox);
+    frameConsts.backdropOrigin[1] = (float)(region.y0 + t.oy);
     frameConsts.backdropInvSize[0] = 1.0f / (float)result->w;
     frameConsts.backdropInvSize[1] = 1.0f / (float)result->h;
     frameConsts.backdropUvMin[0] = 0.5f / (float)result->w;
@@ -1003,25 +1052,26 @@ void Backend::Impl::CaptureBackdrop(const Target& t, const DrawCmd& cmd) {
     WriteCB(frameCB.Get(), frameConsts);
 }
 
-void Backend::Impl::Composite(const Target& parent, const PoolTexture& layer, const RectI& region,
-                              const LayerDesc& desc, float blurRadius) {
-    if (region.Empty() || desc.opacity <= 0.0f) return;
+// Composites `layer` (its texture covers its region only: origin layer.ox / oy, size layer.w x h) onto
+// `parent`. Composite constants are in the parent's pixel coordinates.
+void Backend::Impl::Composite(const Target& parent, const Target& layer, const PoolTexture& tex, const LayerDesc& desc,
+                              float blurRadius) {
+    // The layer's region in parent pixels, limited to the parent (anything outside it is never shown).
+    const int lx = layer.ox - parent.ox, ly = layer.oy - parent.oy;
+    RectI region{std::max(lx, 0), std::max(ly, 0), std::min(lx + layer.w, parent.w), std::min(ly + layer.h, parent.h)};
+    if (layer.w <= 0 || layer.h <= 0 || region.Empty() || desc.opacity <= 0.0f) return;
 
-    // Source: the layer itself, or its blurred copy.
-    ID3D11ShaderResourceView* srcSrv = layer.srv.Get();
-    float srcOrigin[2] = {0, 0};
-    int srcW = layer.w, srcH = layer.h;
-    RectI srcRegion = region;
+    // Source: the layer itself, or its blurred copy (both start at the layer's texel 0, 0).
+    ID3D11ShaderResourceView* srcSrv = tex.srv.Get();
+    int srcW = tex.w, srcH = tex.h;
+    const RectI srcRegion{0, 0, layer.w, layer.h};
     const float sigma = blurRadius * 0.5f;
     if (sigma >= 0.25f) {
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
-        if (const PoolTexture* blurred = Blur(layerChain, layer.srv.Get(), layer.w, layer.h, region, sigma)) {
+        if (const PoolTexture* blurred = Blur(layerChain, tex.srv.Get(), tex.w, tex.h, srcRegion, sigma)) {
             srcSrv = blurred->srv.Get();
-            srcOrigin[0] = (float)region.x0;
-            srcOrigin[1] = (float)region.y0;
             srcW = blurred->w;
             srcH = blurred->h;
-            srcRegion = RectI{0, 0, region.W(), region.H()};
         }
     }
 
@@ -1042,8 +1092,8 @@ void Backend::Impl::Composite(const Target& parent, const PoolTexture& layer, co
     c.rect[3] = (float)region.y1;
     c.invTarget[0] = 1.0f / (float)parent.w;
     c.invTarget[1] = 1.0f / (float)parent.h;
-    c.srcOrigin[0] = srcOrigin[0];
-    c.srcOrigin[1] = srcOrigin[1];
+    c.srcOrigin[0] = (float)lx;
+    c.srcOrigin[1] = (float)ly;
     c.srcInvSize[0] = 1.0f / (float)srcW;
     c.srcInvSize[1] = 1.0f / (float)srcH;
     c.dstOrigin[0] = (float)region.x0;
@@ -1186,6 +1236,7 @@ void Backend::UpdateTexture(ITexture* texture, int x, int y, int w, int h, const
 void Backend::Execute(const RenderFrame& frame) {
     Impl& m = *impl_;
     m.stats = Stats{};
+    ++m.executeCount;
     if (!m.valid || !m.targetRtv || IsDeviceLost()) return;
 
     Target host;
@@ -1211,8 +1262,8 @@ void Backend::Execute(const RenderFrame& frame) {
     // The frame's size drives the DIP -> clip transform; it normally equals the target size.
     const int fw = frame.targetWidth > 0 ? frame.targetWidth : (m.targetW > 0 ? m.targetW : main.w);
     const int fh = frame.targetHeight > 0 ? frame.targetHeight : (m.targetH > 0 ? m.targetH : main.h);
-    m.viewportW = fw;
-    m.viewportH = fh;
+    main.vpW = fw;
+    main.vpH = fh;
 
     if (m.options.preserveState) m.backup.Save(m.ctx.Get());
 
@@ -1243,14 +1294,13 @@ void Backend::Execute(const RenderFrame& frame) {
         m.lutSrv = frame.gradientLut ? (ID3D11ShaderResourceView*)frame.gradientLut->NativeHandle() : nullptr;
         m.backdropSrv = nullptr;
         m.frameConsts = FrameConstants{};
-        m.frameConsts.invTarget[0] = 1.0f / (float)fw;
-        m.frameConsts.invTarget[1] = 1.0f / (float)fh;
         m.frameConsts.pixelScale = frame.pixelScale > 0 ? frame.pixelScale : 1.0f;
         m.WriteCB(m.frameCB.Get(), m.frameConsts);
 
         struct LayerFrame {
-            Target target;
-            RectI region;  // cleared / composited area
+            Target target;  // the layer texture: origin = region.x0 / y0, size = region size
+            RectI region;   // cleared / composited area, device px
+            int slot = -1;  // layerPool index; -1: no texture (drawn into the parent)
             const DrawCmd* push = nullptr;
         };
         std::vector<LayerFrame> stack;  // small; reserved once per frame
@@ -1272,7 +1322,10 @@ void Backend::Execute(const RenderFrame& frame) {
             float blur = pop ? blurOf(*pop) : 0.0f;
             if (blur <= 0) blur = blurOf(push);
             Target parent = stack.empty() ? main : stack.back().target;
-            m.Composite(parent, m.layerPool[stack.size()], lf.region, desc, blur);
+            if (lf.slot >= 0) {
+                if (!lf.region.Empty()) m.Composite(parent, lf.target, m.layerPool[size_t(lf.slot)].tex, desc, blur);
+                m.layerPool[size_t(lf.slot)].inUse = false;
+            }
             current = parent;
             m.BindMainPipeline(current);
             boundTexture = m.atlasSrv;
@@ -1305,28 +1358,30 @@ void Backend::Execute(const RenderFrame& frame) {
                 boundTexture = m.atlasSrv;
                 break;
             case DrawCmdType::PushLayer: {
-                const size_t depth = stack.size();
-                if (m.layerPool.size() <= depth) m.layerPool.resize(depth + 1);
-                PoolTexture& rt = m.layerPool[depth];
-                if (!EnsurePoolTexture(m.device.Get(), rt, fw, fh, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
-                                       true))
-                    break;
-                m.stats.layers++;
+                // The layer texture covers only the layer's region (+ 3 sigma for the blur); the projection is
+                // offset so the region's top-left device pixel lands on texel 0, 0.
                 LayerFrame lf;
                 lf.push = &cmd;
-                lf.region = ToRectI(cmd.rect, std::ceil(1.5f * blurOf(cmd)), fw, fh);  // + 3 sigma for the blur
-                lf.target.rtv = rt.rtv.Get();
-                lf.target.tex = rt.tex;
-                lf.target.format = rt.format;
-                lf.target.viewFormat = rt.viewFormat;
-                lf.target.w = fw;
-                lf.target.h = fh;
-                const float transparent[4] = {0, 0, 0, 0};
-                if (m.ctx1) {
-                    D3D11_RECT r{lf.region.x0, lf.region.y0, lf.region.x1, lf.region.y1};
-                    if (!lf.region.Empty()) m.ctx1->ClearView(rt.rtv.Get(), transparent, &r, 1);
-                } else {
-                    m.ctx->ClearRenderTargetView(rt.rtv.Get(), transparent);
+                lf.region = ToRectI(cmd.rect, std::ceil(1.5f * blurOf(cmd)), fw, fh);
+                lf.target = current;  // no texture: keep drawing into the parent
+                const int w = std::max(lf.region.W(), 1), h = std::max(lf.region.H(), 1);
+                lf.slot = m.AcquireLayerTexture(w, h);
+                if (lf.slot >= 0) {
+                    const PoolTexture& rt = m.layerPool[size_t(lf.slot)].tex;
+                    m.stats.layers++;
+                    lf.target = Target{};
+                    lf.target.rtv = rt.rtv.Get();
+                    lf.target.tex = rt.tex;
+                    lf.target.format = rt.format;
+                    lf.target.viewFormat = rt.viewFormat;
+                    lf.target.w = lf.target.vpW = w;
+                    lf.target.h = lf.target.vpH = h;
+                    lf.target.ox = lf.region.x0;
+                    lf.target.oy = lf.region.y0;
+                    const float transparent[4] = {0, 0, 0, 0};
+                    const D3D11_RECT r{0, 0, w, h};
+                    if (m.ctx1 && (rt.w > w || rt.h > h)) m.ctx1->ClearView(rt.rtv.Get(), transparent, &r, 1);
+                    else m.ctx->ClearRenderTargetView(rt.rtv.Get(), transparent);
                 }
                 stack.push_back(lf);
                 current = lf.target;
@@ -1340,6 +1395,9 @@ void Backend::Execute(const RenderFrame& frame) {
             }
         }
         while (!stack.empty()) popLayer(nullptr);  // unbalanced pushes: composite what we have
+        m.TrimLayerPool();
+        for (const auto& slot : m.layerPool) m.stats.layerTextureBytes += u64(slot.tex.w) * u64(slot.tex.h) * 4u;
+
 
         ID3D11ShaderResourceView* nullSrv[4] = {};
         m.ctx->PSSetShaderResources(0, 4, nullSrv);
