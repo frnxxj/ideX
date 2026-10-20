@@ -22,7 +22,7 @@ module and where its reference header is) and the [changelog](CHANGELOG.md).
 - **SVG.** Load SVG files and draw them through DrawList with cached meshes, fit modes and tinting; `SvgIcon` widget for themed icons.
 - **Text.** HarfBuzz shaping (ligatures, GPOS kerning, marks, Arabic / Hebrew / Indic scripts), bidirectional text, COLR color emoji, FreeType rasterization into a shared glyph atlas with LRU eviction, subpixel positioning, word wrapping and ellipsis, fallback fonts, cached layouts (`TextLayout`).
 - **Animation.** Analytically solved springs (stable at any dt), easing and cubic-bezier curves, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
-- **UI.** Widget tree, flex layout, themes, tooltips, popups, focus and Tab navigation. Widgets: Panel, Label, Button, Checkbox, Toggle, Slider, ProgressBar, Spinner, TextBox, ScrollView, ComboBox, Tabs, Window, Image, SvgIcon, Separator.
+- **UI.** Widget tree, flex layout, themes, tooltips, popups, modal dialogs, focus and Tab navigation, group opacity (fading containers composite as one layer), RTTI-free type queries (works with `/GR-`). Widgets: Panel, Label, Button, Checkbox, Toggle, RadioButton / RadioGroup, Slider, NumberBox (numeric input, drag value, spin box), ProgressBar, Spinner, TextBox (single / multi-line, undo / redo, password, IME composition), ScrollView, ComboBox, Tabs, Window, Dialog, MenuBar / Menu / context menus, ColorPicker, TreeView, Table (resizable, sortable columns), VirtualList (millions of rows), Splitter, Image, SvgIcon, Separator. Docking is not implemented yet.
 - **Two DX11 modes.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` on top of their frame (overlay). In embedded mode the D3D11 state is saved and restored.
 - **Low resource use.** Nothing is rendered while nothing changes. Animations run on vsync through a waitable swap chain.
 
@@ -84,7 +84,7 @@ D3D11 debug layer.
 
 Examples after the build:
 
-- `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects, animations and SVG (`--tab 4` opens the SVG page).
+- `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects, animations and SVG (`--tab <n>` opens a page, `--screenshot <file.png>` saves a rendered frame and quits, `--novsync` uncaps the frame rate).
 - `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG, `--warp` renders with the WARP software rasterizer, `--device-loss` (with `--screenshot`) recreates the device and checks that the frame comes out the same, `--embedded-out dir` also saves the embedded-mode host targets (typeless, MSAA, typed sRGB) there.
 - `build/examples/dropin_dx11/Release/dropin_dx11.exe`: a plain Win32 + D3D11 app with ideX added through the ImGui-style backends (`--frames N`, `--warp`, `--simulate-device-loss N`, `--screenshot file.png`).
 
@@ -274,6 +274,8 @@ ring->SetValue(0.7f);
 ```
 
 If you don't want to subclass, a callback is enough: `widget->onPaint = [](DrawList& dl, const Rect& r) { ... };`.
+To make a custom widget recognisable at run time without RTTI, declare `IDEX_WIDGET_TYPE(ProgressRing, ui::Widget)`
+in its public section; `ui::WidgetCast<ProgressRing>(w)` and `root->FindById<ProgressRing>("id")` then work with `/GR-`.
 A rectangle's look, like a Figma frame, is described with `BoxStyle` (`widget->style` or `DrawBox(dl, rect, style)`).
 
 ## Embedding into an existing application (ImGui-style backends)

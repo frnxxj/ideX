@@ -40,7 +40,7 @@ public:
     std::function<void()> onClose;
 
     // Position for a popup of `size` inside the viewport (used by the overlay layer).
-    Vec2 ComputePosition(Vec2 size, Vec2 viewport);
+    virtual Vec2 ComputePosition(Vec2 size, Vec2 viewport);
 
     void OnUpdate(float dt) override;
     void OnPaint(DrawList& dl) override;

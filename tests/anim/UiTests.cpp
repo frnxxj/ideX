@@ -921,6 +921,465 @@ TEST(Tooltip_ComboInsideTabsScroll) {
 }
 
 // Builds one of everything.
+// ===========================================================================
+// Widgets of issue #14
+// ===========================================================================
+static MenuPopup* TopMenu(Fixture& f) {
+    MenuPopup* top = nullptr;
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (auto* m = WidgetCast<MenuPopup>(c.get()); m && m->IsOpen() && !m->IsRemoved()) top = m;
+    return top;
+}
+
+TEST(Menu_BarKeyboardAndContext) {
+    Fixture f({600.0f, 400.0f});
+    auto* bar = f.root->Add<MenuBar>();
+    int opened = 0, saved = 0;
+    bool wrap = false;
+    Menu& file = bar->AddMenu("File");
+    file.Add("Open", [&] { ++opened; }, "Ctrl+O");
+    file.AddSeparator();
+    file.Add("Save", [&] { ++saved; }, "Ctrl+S");
+    Menu& recent = file.AddSubmenu("Recent");
+    recent.Add("a.txt", [&] { opened += 10; });
+    Menu& view = bar->AddMenu("View");
+    view.AddCheck("Word wrap", false, [&](bool on) { wrap = on; });
+    f.Frame();
+
+    // Mouse: click a title, click an item.
+    f.Click(bar->LocalToScreen().Apply(bar->TitleRect(0).Center()));
+    f.Settle(0.4f);
+    MenuPopup* m = TopMenu(f);
+    CHECK(m != nullptr && bar->OpenIndex() == 0);
+    if (m) {
+        f.Click(m->ScreenBounds().Pos() + m->ItemRect(0).Center() - m->Bounds().Pos());
+        CHECK(opened == 1);
+        CHECK(!m->IsOpen());
+    }
+    f.Settle(0.5f);
+    CHECK(TopMenu(f) == nullptr);
+
+    // Keyboard: focus the bar, Down opens; Down skips the separator; Enter activates.
+    bar->Focus();
+    f.Key(Key::Down);
+    m = TopMenu(f);
+    CHECK(m != nullptr && f.ctx.Focused() == m);
+    if (m) {
+        CHECK(m->Highlighted() == 0);
+        f.Key(Key::Down);
+        CHECK(m->Highlighted() == 2);  // "Save" (separator skipped)
+        f.Key(Key::Down);
+        CHECK(m->Highlighted() == 3);  // "Recent"
+        f.Key(Key::Right);             // opens the submenu and focuses it
+        MenuPopup* sub = m->OpenSubmenu();
+        CHECK(sub != nullptr && f.ctx.Focused() == sub);
+        f.Key(Key::Left);              // back to the parent
+        CHECK(f.ctx.Focused() == m);
+        f.Key(Key::Right);
+        f.Key(Key::Enter);             // activates "a.txt", closes the whole chain
+        CHECK(opened == 11);
+        CHECK(!m->IsOpen());
+    }
+    f.Settle(0.5f);
+    // Right on a plain item switches to the next bar menu; check items toggle.
+    bar->Focus();
+    f.Key(Key::Enter);
+    f.Key(Key::Right);
+    m = TopMenu(f);
+    CHECK(bar->OpenIndex() == 1);
+    f.Key(Key::Enter);
+    CHECK(wrap);
+    CHECK(view.items[0].checked);
+    f.Key(Key::Escape);
+    f.Settle(0.5f);
+
+    // Context menu: right click on a widget with contextMenu, Escape closes, Shift+F10 opens it too.
+    auto* target = f.root->Add<Button>("target");
+    auto ctxMenu = std::make_shared<Menu>();
+    int renamed = 0;
+    ctxMenu->Add("Rename", [&] { ++renamed; });
+    target->contextMenu = ctxMenu;
+    f.Frame();
+    Vec2 p = target->Bounds().Center();
+    f.ctx.OnMouseButton(MouseButton::Right, true, p, {});
+    f.ctx.OnMouseButton(MouseButton::Right, false, p, {});
+    m = TopMenu(f);
+    CHECK(m != nullptr && m->GetMenu() == ctxMenu.get());
+    f.Key(Key::Escape);
+    CHECK(TopMenu(f) == nullptr);
+    f.Settle(0.5f);
+    target->Focus();
+    KeyMods shift = Shift();
+    f.Key(Key::F10, shift);
+    m = TopMenu(f);
+    CHECK(m != nullptr);
+    f.Key(Key::Down);
+    f.Key(Key::Enter);
+    CHECK(renamed == 1);
+    f.Settle(0.5f);
+    // Closed menu popups remove themselves from the overlay.
+    int menus = 0;
+    for (auto& c : f.ctx.Overlay()->Children())
+        if (WidgetCast<MenuPopup>(c.get()) && !c->IsRemoved()) ++menus;
+    CHECK(menus == 0);
+}
+
+TEST(RadioGroup_SelectionAndArrows) {
+    Fixture f;
+    auto* g = f.root->Add<RadioGroup>();
+    int changes = 0, last = -2;
+    g->onChange = [&](int i) { ++changes; last = i; };
+    auto* a = g->AddOption("A");
+    auto* b = g->AddOption("B");
+    auto* c = g->AddOption("C");
+    f.Frame();
+    CHECK(g->Selected() == -1 && !a->IsChecked());
+    f.Click(b->Bounds().Center());
+    CHECK(g->Selected() == 1 && b->IsChecked() && !a->IsChecked());
+    CHECK(changes == 1 && last == 1);
+    CHECK(f.ctx.Focused() == b);
+    f.Key(Key::Down);
+    CHECK(g->Selected() == 2 && f.ctx.Focused() == c);
+    f.Key(Key::Down);  // wraps
+    CHECK(g->Selected() == 0 && f.ctx.Focused() == a);
+    b->enabled = false;
+    f.Key(Key::Down);  // skips the disabled option
+    CHECK(g->Selected() == 2);
+    f.Key(Key::Up);
+    CHECK(g->Selected() == 0);
+    g->SetSelected(2, false);
+    CHECK(c->IsChecked() && changes == 5);  // notify = false: no callback
+    CHECK(c->IndexInGroup() == 2 && c->Group() == g);
+    f.Settle(0.5f);
+}
+
+TEST(NumberBox_StepDragTypeClamp) {
+    Fixture f;
+    auto* n = f.root->Add<NumberBox>(5.0, 0.0, 10.0, 0.5);
+    double last = -1.0;
+    n->onChange = [&](double v) { last = v; };
+    f.Frame();
+    CHECK(n->Editor()->Text() == "5.0");
+    // Spin buttons (top half = up), clamped at the maximum.
+    Rect b = n->Bounds();
+    f.Click({b.Right() - 8.0f, b.y + b.h * 0.25f});
+    CHECK(n->Value() == 5.5 && last == 5.5);
+    f.Click({b.Right() - 8.0f, b.y + b.h * 0.75f});
+    CHECK(n->Value() == 5.0);
+    n->SetValue(42.0);
+    CHECK(n->Value() == 10.0);
+    // Drag: 4 px per step to the left.
+    n->SetValue(5.0);
+    f.Down({b.x + 30.0f, b.Center().y});
+    f.Move({b.x + 30.0f - 16.0f, b.Center().y});
+    CHECK(n->IsDragging());
+    CHECK_NEAR(n->Value(), 3.0, 1e-9);
+    f.Up({b.x + 14.0f, b.Center().y});
+    CHECK(!n->IsEditing());
+    // Click without dragging edits; typing + Enter commits; invalid text reverts.
+    f.Click({b.x + 30.0f, b.Center().y});
+    CHECK(n->IsEditing());
+    f.Type("7.25");
+    f.Key(Key::Enter);
+    CHECK(n->Value() == 7.25);
+    CHECK(n->Editor()->Text() == "7.3" || n->Editor()->Text() == "7.2");  // formatted with step precision
+    f.Key(Key::A, Ctrl());
+    f.Type("abc");
+    f.Key(Key::Enter);
+    CHECK(n->Value() == 7.25);
+    // Keyboard steps while editing (Up / Down are not used by the single-line editor).
+    f.Key(Key::Up);
+    CHECK(n->Value() == 7.75);
+    f.Key(Key::PageDown);
+    CHECK(n->Value() == 2.75);
+    // Snapping and the leaving-the-field commit.
+    n->snap = true;
+    n->SetValue(3.1);
+    CHECK(n->Value() == 3.0);
+    f.Key(Key::A, Ctrl());
+    f.Type("4");
+    f.ctx.SetFocus(nullptr);
+    f.Frame();
+    CHECK(n->Value() == 4.0);
+    CHECK(n->Editor()->Text() == "4.0");
+}
+
+TEST(ColorPicker_HsvHexKeyboard) {
+    Fixture f({400.0f, 500.0f});
+    auto* p = f.root->Add<ColorPicker>(Color::Hex(0xFF0000u));
+    Color last;
+    int changes = 0;
+    p->onChange = [&](Color c) { last = c; ++changes; };
+    f.Frame();
+    HSV h = p->GetHSV();
+    CHECK_NEAR(h.h, 0.0f, 0.5f);
+    CHECK_NEAR(h.s, 1.0f, 1e-3f);
+    CHECK_NEAR(h.v, 1.0f, 1e-3f);
+    // Clicking the bottom-left corner of the square: black (hue kept).
+    Rect sv = p->SVRect();
+    f.Click({sv.x + 0.5f, sv.Bottom() - 0.5f});
+    CHECK(changes == 1);
+    CHECK(last.r < 0.02f && last.g < 0.02f && last.b < 0.02f);
+    // Hue bar middle = cyan-ish hue 180.
+    Rect hue = p->HueRect();
+    p->SetColor(Colors::White, false);
+    f.Click({hue.x + hue.w * 0.5f, hue.Center().y});
+    CHECK_NEAR(p->GetHSV().h, 180.0f, 3.0f);
+    // Alpha bar.
+    Rect alpha = p->AlphaRect();
+    f.Click({alpha.x + alpha.w * 0.25f, alpha.Center().y});
+    CHECK_NEAR(p->GetColor().a, 0.25f, 0.02f);
+    // Hex field: typing a color and Enter.
+    TextBox* hex = nullptr;
+    for (auto& c : p->Children())
+        if (auto* tb = WidgetCast<TextBox>(c.get())) hex = tb;
+    CHECK(hex != nullptr);
+    if (hex) {
+        hex->Focus();
+        hex->SelectAll();
+        f.Type("#336699");
+        f.Key(Key::Enter);
+        CHECK(p->GetColor().ToHexString() == "#336699");
+        hex->SelectAll();
+        f.Type("zz");
+        f.Key(Key::Enter);  // invalid: reverts
+        CHECK(p->GetColor().ToHexString() == "#336699");
+        CHECK(hex->Text() == "#336699");
+    }
+    // Keyboard on the picker itself.
+    p->Focus();
+    HSV before = p->GetHSV();
+    f.Key(Key::Right);
+    CHECK(p->GetHSV().s > before.s);
+    f.Key(Key::Down);
+    CHECK(p->GetHSV().v < before.v);
+    f.Key(Key::Right, Ctrl());
+    CHECK(p->GetHSV().h > before.h);
+    f.Settle(0.5f);
+}
+
+TEST(VirtualList_LargeCountScrollKeys) {
+    Fixture f({400.0f, 400.0f});
+    auto* list = f.root->Add<VirtualList>();
+    list->itemCount = 1000000;
+    list->itemHeight = 20.0f;
+    list->layout.height = 200;
+    int activated = -1;
+    std::vector<size_t> painted;
+    list->itemText = [](size_t i) { return "Item " + std::to_string(i); };
+    list->onPaintItem = [&](DrawList&, size_t i, const Rect&, const RowState&) { painted.push_back(i); };
+    list->onActivate = [&](int i) { activated = i; };
+    f.Frame();
+    // Only the visible rows are painted (about 200 / 20 + 1).
+    CHECK(painted.size() <= 12 && !painted.empty());
+    CHECK(list->VisibleRowCount() <= 12);
+    list->Focus();
+    f.Key(Key::End);
+    CHECK(list->Selected() == 999999);
+    f.Settle(1.0f);
+    CHECK_NEAR(list->ScrollOffset(), list->MaxScroll(), 8.0f);  // float precision at 2e7 DIPs
+    painted.clear();
+    f.Frame();
+    CHECK(!painted.empty() && painted.back() == 999999);
+    f.Key(Key::Home);
+    f.Key(Key::Down);
+    f.Key(Key::Down);
+    CHECK(list->Selected() == 2);
+    f.Key(Key::PageDown);
+    CHECK(list->Selected() > 2 && list->Selected() < 20);
+    f.Key(Key::Enter);
+    CHECK(activated == list->Selected());
+    // Mouse: click selects, double click activates, wheel scrolls.
+    f.Settle(1.0f);
+    Rect r0 = list->RowRect(list->FirstVisibleRow() + 1);
+    f.Click(r0.Center());
+    CHECK(list->Selected() == int(list->FirstVisibleRow() + 1));
+    f.Click(r0.Center(), 2);
+    CHECK(activated == list->Selected());
+    float before = list->ScrollOffset();
+    f.ctx.OnMouseWheel({0.0f, -2.0f}, r0.Center());
+    f.Settle(1.0f);
+    CHECK(list->ScrollOffset() > before);
+}
+
+TEST(Table_SortResize) {
+    Fixture f({500.0f, 400.0f});
+    auto* t = f.root->Add<Table>();
+    t->AddColumn("Name", 150);
+    t->AddColumn("Size", 80).Numeric();
+    t->rows = {{"b.txt", "300"}, {"a.txt", "1200"}, {"c.txt", "45"}};
+    t->layout.height = 200;
+    f.Frame();
+    CHECK(t->RowCount() == 3);
+    CHECK(t->RowData(0)[0] == "b.txt");  // data order
+    // Click the "Name" header: ascending, again: descending.
+    Rect c = t->ContentRect();
+    Vec2 nameHeader{c.x + 40.0f, c.y + t->headerHeight * 0.5f};
+    f.Click(nameHeader);
+    CHECK(t->SortColumn() == 0 && t->SortAscending());
+    CHECK(t->RowData(0)[0] == "a.txt" && t->RowData(2)[0] == "c.txt");
+    f.Click(nameHeader);
+    CHECK(!t->SortAscending() && t->RowData(0)[0] == "c.txt");
+    // Numeric sort (not lexicographic) and the selection follows its data row.
+    t->SetSelected(0);  // c.txt
+    t->SortBy(1, true);
+    CHECK(t->RowData(0)[1] == "45" && t->RowData(2)[1] == "1200");
+    CHECK(t->Selected() >= 0 && t->RowData(size_t(t->Selected()))[0] == "c.txt");
+    // Ctrl+1 sorts by the first column from the keyboard.
+    t->Focus();
+    f.Key(Key::Num1, Ctrl());
+    CHECK(t->SortColumn() == 0);
+    // Drag the separator after "Name" to resize it; min width is respected.
+    Vec2 sep{c.x + 150.0f, c.y + t->headerHeight * 0.5f};
+    CHECK(t->SeparatorAt(sep) == 0);
+    f.Down(sep);
+    f.Move(sep + Vec2{40.0f, 0.0f});
+    f.Up(sep + Vec2{40.0f, 0.0f});
+    CHECK_NEAR(t->columns[0].width, 190.0f, 0.5f);
+    CHECK(t->SortColumn() == 0);  // resizing does not sort
+    f.Down(sep + Vec2{40.0f, 0.0f});
+    f.Move(sep + Vec2{-400.0f, 0.0f});
+    f.Up(sep + Vec2{-400.0f, 0.0f});
+    CHECK_NEAR(t->columns[0].width, t->columns[0].minWidth, 0.5f);
+    // Rows changed: Refresh keeps the sort.
+    t->rows.push_back({"0.txt", "1"});
+    t->Refresh();
+    CHECK(t->RowData(0)[0] == "0.txt");
+}
+
+TEST(TreeView_ExpandCollapseKeys) {
+    Fixture f({400.0f, 400.0f});
+    auto* tree = f.root->Add<TreeView>();
+    tree->layout.height = 300;
+    TreeNode* src = tree->AddNode("src");
+    TreeNode* ui = src->Add("ui");
+    ui->Add("Button.cpp");
+    ui->Add("Menu.cpp");
+    src->Add("main.cpp");
+    tree->AddNode("README.md");
+    TreeNode* activated = nullptr;
+    tree->onNodeActivate = [&](TreeNode* n) { activated = n; };
+    f.Frame();
+    CHECK(tree->RowCount() == 2);  // collapsed: src, README.md
+    tree->Focus();
+    f.Key(Key::Down);
+    CHECK(tree->SelectedNode() == src);
+    f.Key(Key::Right);  // expand
+    f.Frame();
+    CHECK(src->IsExpanded() && tree->RowCount() == 4);
+    f.Key(Key::Right);  // into the first child
+    CHECK(tree->SelectedNode() == ui);
+    f.Key(Key::Enter);  // activate toggles
+    CHECK(activated == ui && ui->IsExpanded());
+    f.Frame();
+    CHECK(tree->RowCount() == 6);
+    f.Key(Key::Down);
+    CHECK(tree->SelectedNode()->text == "Button.cpp");
+    CHECK(tree->SelectedNode()->Depth() == 2);
+    f.Key(Key::Left);  // leaf: to the parent
+    CHECK(tree->SelectedNode() == ui);
+    f.Key(Key::Left);  // collapse
+    f.Frame();
+    CHECK(!ui->IsExpanded() && tree->RowCount() == 4);
+    // Collapsing an ancestor of the selection moves the selection to it.
+    tree->SelectNode(ui->Children()[1].get());
+    CHECK(ui->IsExpanded());  // SelectNode reveals the node
+    tree->SetExpanded(src, false);
+    CHECK(tree->SelectedNode() == src);
+    // Clicking the chevron toggles.
+    f.Frame();
+    int row = tree->RowOf(src);
+    Rect rr = tree->RowRect(size_t(row));
+    f.Click({rr.x + 6.0f + 8.0f, rr.Center().y});
+    CHECK(src->IsExpanded());
+    // Removing the selected node from the model is safe.
+    tree->SelectNode(src->Children()[1].get());
+    src->Clear();
+    f.Frame();
+    CHECK(tree->SelectedNode() == nullptr);
+    tree->ExpandAll();
+    f.Settle(0.5f);
+}
+
+TEST(Dialog_ModalFocusTrapEscape) {
+    Fixture f({600.0f, 400.0f});
+    auto* opener = f.root->Add<Button>("open");
+    auto* behind = f.root->Add<Button>("behind");
+    int behindClicks = 0, deleted = 0;
+    behind->onClick = [&] { ++behindClicks; };
+    auto* dlg = f.ctx.Overlay()->Add<Dialog>("Delete?");
+    auto* field = dlg->Add<TextBox>("name");
+    Button* cancel = dlg->AddButton("Cancel");
+    Button* del = dlg->AddButton("Delete", ButtonVariant::Danger, [&] { ++deleted; });
+    f.Frame();
+    opener->Focus();
+    dlg->Show();
+    f.Settle(0.5f);
+    CHECK(dlg->IsOpen());
+    CHECK(f.ctx.Focused() == field);  // first focusable inside
+    // Focus trap: Tab cycles inside the dialog only.
+    f.Key(Key::Tab);
+    CHECK(f.ctx.Focused() == cancel);
+    f.Key(Key::Tab);
+    CHECK(f.ctx.Focused() == del);
+    f.Key(Key::Tab);
+    CHECK(f.ctx.Focused() == field);
+    // The UI behind does not get clicks.
+    f.Click(behind->Bounds().Center());
+    CHECK(behindClicks == 0);
+    CHECK(dlg->IsOpen());
+    // Escape closes and returns the focus.
+    f.Key(Key::Escape);
+    CHECK(!dlg->IsOpen());
+    CHECK(f.ctx.Focused() == opener);
+    f.Settle(0.5f);
+    f.Click(behind->Bounds().Center());
+    CHECK(behindClicks == 1);
+    // A button closes and runs its action.
+    dlg->Show();
+    f.Settle(0.5f);
+    f.Click(del->ScreenBounds().Center());
+    CHECK(deleted == 1 && !dlg->IsOpen());
+    f.Settle(0.5f);
+}
+
+TEST(Splitter_DragKeysMinimums) {
+    Fixture f({600.0f, 300.0f});
+    auto* s = f.root->Add<Splitter>(Splitter::Orientation::Horizontal, 0.5f);
+    s->layout.height = Length::Fill();
+    auto* left = s->Add<Label>("left");
+    auto* right = s->Add<Label>("right");
+    f.Frame();
+    CHECK(left->Parent() == s->First() && right->Parent() == s->Second());
+    float total = s->ContentRect().w - s->handleSize;
+    CHECK_NEAR(s->First()->Bounds().w, std::round(total * 0.5f), 1.0f);
+    // Drag the handle 60 px to the right.
+    Vec2 h = s->Handle()->Bounds().Center();
+    f.Down(h);
+    f.Move(h + Vec2{60.0f, 0.0f});
+    f.Up(h + Vec2{60.0f, 0.0f});
+    f.Frame();
+    CHECK_NEAR(s->First()->Bounds().w, std::round(total * 0.5f) + 60.0f, 1.5f);
+    // Minimum sizes.
+    f.Down(s->Handle()->Bounds().Center());
+    f.Move({5.0f, h.y});
+    f.Up({5.0f, h.y});
+    f.Frame();
+    CHECK_NEAR(s->First()->Bounds().w, s->minFirst, 1.0f);
+    // Keyboard: focus the handle; Right moves it (springs to the target).
+    s->Handle()->Focus();
+    float r = s->Ratio();
+    f.Key(Key::Right);
+    CHECK(s->Ratio() > r);
+    f.Key(Key::End);
+    f.Settle(1.0f);
+    CHECK_NEAR(s->Second()->Bounds().w, s->minSecond, 1.0f);
+    f.Key(Key::Enter);  // back to the initial ratio
+    f.Settle(1.0f);
+    CHECK_NEAR(s->Ratio(), 0.5f, 1e-3f);
+    CHECK_NEAR(s->First()->Bounds().w, std::round(total * 0.5f), 1.0f);
+}
+
 static void BuildGallery(Widget* root) {
     auto* tabs = root->Add<Tabs>();
     Widget* page = tabs->AddTab("Widgets");

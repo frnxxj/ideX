@@ -2,6 +2,7 @@
 
 #include "Internal.h"
 #include "ideX/ui/Popup.h"
+#include "ideX/ui/widgets/Menu.h"
 #include "ideX/ui/widgets/Tooltip.h"
 
 #include <algorithm>
@@ -188,6 +189,8 @@ void Context::WidgetDestroyed(Widget* w) {
     if (tooltip_ == w) tooltip_ = nullptr;
     std::erase(removals_, w);
     std::erase_if(popups_, [w](Popup* p) { return static_cast<Widget*>(p) == w; });
+    for (Popup* p : popups_)
+        if (p->owner == w) p->owner = nullptr;  // e.g. the widget a dialog returns the focus to
     dirty_ = true;
 }
 
@@ -392,12 +395,19 @@ void Context::OnMouseButton(MouseButton b, bool down, Vec2 pos, KeyMods mods, in
                     break;
                 }
             }
-            SetFocus(focusTarget, false);
+            // A click on a non-focusable part of the open popup that holds the focus (a dialog's
+            // backdrop, a menu's padding) keeps it there: modal focus traps stay intact.
+            bool keep = false;
+            if (!focusTarget && focused_)
+                for (Popup* p : popups_)
+                    if (p->IsOpen() && IsInSubtree(p, target) && IsInSubtree(p, focused_)) keep = true;
+            if (!keep) SetFocus(focusTarget, false);
         }
         if (capture_) {
             MouseEvent e = MakeMouseEvent(capture_, b, clickCount);
             capture_->OnMouseDown(e);
         } else {
+            bool handled = false;
             for (Widget* w = target; w; w = w->parent_) {
                 if (!w->IsEnabled()) continue;
                 MouseEvent e = MakeMouseEvent(w, b, clickCount);
@@ -407,7 +417,17 @@ void Context::OnMouseButton(MouseButton b, bool down, Vec2 pos, KeyMods mods, in
                         capture_ = w;
                         if (b == MouseButton::Left) SetPressed(w);
                     }
+                    handled = true;
                     break;
+                }
+            }
+            // Unhandled right click: the nearest context menu.
+            if (!handled && b == MouseButton::Right) {
+                for (Widget* w = target; w; w = w->parent_) {
+                    if (w->contextMenu && w->IsEnabled()) {
+                        OpenContextMenu(*this, w->contextMenu, pos, w);
+                        break;
+                    }
                 }
             }
         }
@@ -474,6 +494,15 @@ void Context::OnKey(Key key, bool down, bool repeat, KeyMods mods) {
     if (down && !handled) {
         if (key == Key::Tab && !mods.ctrl && !mods.alt) {
             FocusNext(mods.shift);
+        } else if (key == Key::F10 && mods.shift) {
+            // Keyboard context menu of the focused widget (or its nearest ancestor with one).
+            for (Widget* w = focused_; w; w = w->parent_) {
+                if (w->contextMenu && w->IsEnabled()) {
+                    Rect r = focused_->ScreenBounds();
+                    OpenContextMenu(*this, w->contextMenu, {r.x + 8.0f, r.Bottom()}, focused_);
+                    break;
+                }
+            }
         } else if (key == Key::Escape) {
             for (size_t i = popups_.size(); i-- > 0;) {
                 if (popups_[i]->IsOpen() && popups_[i]->closeOnEscape) {

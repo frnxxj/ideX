@@ -7,7 +7,7 @@ if(NOT EXISTS ${PROJECT_SOURCE_DIR}/src/render/DrawList.cpp
     return()
 endif()
 
-add_executable(ideX_demo WIN32 main.cpp Showcase.h Showcase.cpp SvgPage.cpp Screenshot.cpp)
+add_executable(ideX_demo WIN32 main.cpp Showcase.h Showcase.cpp SvgPage.cpp Screenshot.cpp ControlsPage.cpp)
 target_link_libraries(ideX_demo PRIVATE ideX)
 if(MSVC)
     target_compile_options(ideX_demo PRIVATE /W4 /permissive- /utf-8)
