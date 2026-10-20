@@ -348,5 +348,4 @@ The project is at an early stage, and the API may still change. Known limitation
 - Threading: ideX is single-threaded. Use contexts, widgets, fonts, DrawLists and Renderers from one thread.
 - The ImGui-style backends (`ImplWin32` / `ImplDX11`) drive one window. For several windows use one
   `ui::Context` and one `Renderer` per window (they share the glyph atlas).
-- Layers are rendered into textures the size of the whole render target.
 - SVG: `<text>`, `<image>`, `<use>`/`<symbol>`, clipPath, mask, filters, patterns and markers are not supported, nor gradient `spreadMethod` reflect/repeat and radial focus (`fx`/`fy`). Group opacity is applied per shape, and gradients with more than 8 stops are reduced to 8.

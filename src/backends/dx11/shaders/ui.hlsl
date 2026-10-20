@@ -31,13 +31,15 @@
 
 cbuffer FrameConstants : register(b0)
 {
-    float2 gInvTarget;        // 1 / render target size (device px)
+    float2 gInvTarget;        // 1 / viewport size (device px)
     float  gPixelScale;       // DIP -> device px
     uint   gTextureFlags;     // bit 0: the bound image texture has straight alpha (wrapped host view)
     float2 gBackdropOrigin;   // device px that maps to backdrop texel (0, 0)
     float2 gBackdropInvSize;  // 1 / backdrop texture size
     float2 gBackdropUvMin;    // valid backdrop region (texel centers)
     float2 gBackdropUvMax;
+    float2 gTargetOrigin;     // device px of the target's texel (0, 0): layer textures cover only their region
+    float2 gPad1;
 };
 
 struct Prim
@@ -82,7 +84,7 @@ struct PSInput
 PSInput VSMain(VSInput v)
 {
     PSInput o;
-    float2 px = v.pos * gPixelScale;
+    float2 px = v.pos * gPixelScale - gTargetOrigin;
     o.svpos = float4(px.x * gInvTarget.x * 2.0 - 1.0, 1.0 - px.y * gInvTarget.y * 2.0, 0.0, 1.0);
     o.uv = v.uv;
     o.local = v.local;
@@ -352,7 +354,7 @@ float4 PSMain(PSInput i) : SV_Target
     uint flags = p.info.x >> 8;
     float2 l = i.local;
     float2 pos = p.shape.xy + l;  // paint position (user space)
-    float2 px = i.svpos.xy;       // device px
+    float2 px = i.svpos.xy + gTargetOrigin;  // device px
     // Local units per device pixel (fwidth of `local`), drives every SDF's anti-aliasing.
     float aa = max(0.5 * (length(ddx(l)) + length(ddy(l))), 1e-6);
     // Image uv derivatives, taken before any branch or discard (mip selection).

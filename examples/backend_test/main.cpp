@@ -693,7 +693,11 @@ void BuildScene(Scene& s, float time, Vec2 mouse, Vec2 viewDip) {
         Rect lr(area.x + 320, area.y + 14, 130, 94);
         s.PushLayer(lb, lr);
         s.FillRect(Rect(lr.x + 10, lr.y + 8, 60, 60), Colors::Amber, 12);
+        LayerDesc nested;  // nested layer inside the blurred one
+        nested.opacity = 0.8f;
+        s.PushLayer(nested, Rect(lr.x + 50, lr.y + 18, 70, 68));
         s.Ellipse({lr.x + 85, lr.y + 52}, {30, 30}, Colors::Sky);
+        s.PopLayer();
         s.PopLayer();
         s.Text("layer blur 6", 12, {lr.x + 10, lr.Bottom() - 18}, Colors::White);
 
@@ -719,6 +723,20 @@ void BuildScene(Scene& s, float time, Vec2 mouse, Vec2 viewDip) {
             s.PopLayer();
             s.FillRect(Rect(cell.x - 8, cell.Bottom() + 3, 62, 16), Color::Black(0.55f), 4);
             s.Text(kBlendNames[m], 11, {cell.x - 6, cell.Bottom() + 4}, Colors::White);
+        }
+        // Backdrops inside a layer capture the layer (its texture starts at the layer's region): over the
+        // bars the left one is not blurred and must be invisible, the right one blurs what is behind it.
+        {
+            Rect cell(area.x + 20 + 8 * 67.0f, area.y + 196, 46, 46);
+            s.PushLayer(LayerDesc{}, cell.Expanded(4));
+            for (int i = 0; i < 8; ++i)
+                s.FillRect(Rect(cell.x + i * 6.0f, cell.y, 3, 46), i % 2 ? Colors::White : Colors::Amber);
+            Rect l(cell.x, cell.y + 4, 22, 38), r(cell.x + 24, cell.y + 4, 22, 38);
+            s.Backdrop(l, 0);
+            s.BackdropPanel(l, 6);
+            s.Backdrop(r, 8);
+            s.BackdropPanel(r, 6);
+            s.PopLayer();
         }
         s.ClearClip();
     }
@@ -1143,9 +1161,11 @@ int main(int argc, char** argv) {
         std::wstring path = win32::Utf8ToWide(screenshot);
         bool ok = CaptureBackBuffer(device.Get(), context.Get(), swapChain->RenderTargetView(), path.c_str());
         const auto& st = backend.LastStats();
-        std::printf("screenshot %s: %s (%dx%d), draws %u, blur passes %u, layers %u, backdrops %u\n", screenshot,
+        std::printf("screenshot %s: %s (%dx%d), draws %u, blur passes %u, layers %u, backdrops %u, "
+                    "layer textures %.1f MB\n",
+                    screenshot,
                     ok ? "saved" : "FAILED", swapChain->Width(), swapChain->Height(), st.drawCalls, st.blurPasses,
-                    st.layers, st.backdrops);
+                    st.layers, st.backdrops, double(st.layerTextureBytes) / (1024.0 * 1024.0));
         for (const auto& [crop, file] : zooms) {
             std::wstring zp = win32::Utf8ToWide(file);
             std::printf("zoom %s: %s\n", file.c_str(),
