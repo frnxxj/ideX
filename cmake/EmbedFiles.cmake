@@ -58,4 +58,6 @@ foreach(file ${IN})
         string(APPEND content "static const char ${PREFIX}${name}[] = {\n${hex}0x00};\n")
     endif()
 endforeach()
-file(WRITE ${OUT} "${content}")
+# LF on every platform (matches .gitattributes, so a regenerated file never shows up as modified).
+file(CONFIGURE OUTPUT ${OUT} CONTENT "${content}" @ONLY NEWLINE_STYLE UNIX)
+file(TOUCH ${OUT})  # newer than its inputs even when the content did not change

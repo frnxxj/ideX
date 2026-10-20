@@ -72,6 +72,16 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
+Besides the unit tests, ctest checks that the drop-in unity files list every source file, that the committed
+shader bytecode matches the `.hlsl` files, and (label `gpu`, on the WARP software rasterizer) that
+`backend_test` matches the reference image `examples/backend_test/golden/backend_test_warp.png` and that
+`dropin_dx11` runs. `ctest -LE gpu` skips the ones that open a window. After an intended visual change,
+regenerate the reference with `backend_test --warp --scale 1 --screenshot examples/backend_test/golden/backend_test_warp.png`.
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all of this for x64 and x86,
+Debug and Release, compiles the drop-in files directly with `cl /W4 /WX`, and runs `backend_test` under the
+D3D11 debug layer.
+
 Examples after the build:
 
 - `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects, animations and SVG (`--tab 4` opens the SVG page).
