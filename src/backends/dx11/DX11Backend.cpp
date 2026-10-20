@@ -593,7 +593,7 @@ struct Backend::Impl {
 
     // Shaders and fixed state.
     ComPtr<ID3D11VertexShader> uiVS, blurVS, compositeVS;
-    ComPtr<ID3D11PixelShader> uiPS, blurDownPS, blurUpPS, blurCopyPS, compositeHwPS, compositeBlendPS;
+    ComPtr<ID3D11PixelShader> uiPS, blurDownPS, blurUpPS, blurCopyPS, compositeHwPS, compositeBlendPS, linearizePS;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11BlendState> blendPremul, blendAdd, blendScreen, blendMultiply, blendOpaque;
     ComPtr<ID3D11RasterizerState> rasterizer;
@@ -615,6 +615,7 @@ struct Backend::Impl {
     std::vector<PoolTexture> layerPool;  // one per nesting depth, full target size
     BlurChain backdropChain, layerChain;
     PoolTexture backdropCopy, parentCopy, resolveTex;
+    PoolTexture srgbProxy;  // UNORM stand-in for a host target typed _SRGB (see Execute)
 
     // Frame state.
     FrameConstants frameConsts{};
@@ -640,7 +641,8 @@ struct Backend::Impl {
     bool Upload(const RenderFrame& f);
     template <class T> void WriteCB(ID3D11Buffer* cb, const T& data);
     void BindMainPipeline(const Target& t);
-    bool CopyRegion(const Target& src, const RectI& r, PoolTexture& dst);
+    bool CopyRegion(const Target& src, const RectI& r, PoolTexture& dst, bool renderTarget = false);
+    void WriteLinear(const Target& host, const PoolTexture& src);
     const PoolTexture* Blur(BlurChain& chain, ID3D11ShaderResourceView* src, int srcTexW, int srcTexH, const RectI& region,
                             float sigma);
     void BlurPass(ID3D11PixelShader* ps, ID3D11ShaderResourceView* src, int srcTexW, int srcTexH, int sx, int sy, int sw,
@@ -669,6 +671,7 @@ bool Backend::Impl::Init() {
     const ShaderCode compVsCode = IDEX_DX11_SHADER(composite, VSRect, "vs_5_0");
     const ShaderCode compHwCode = IDEX_DX11_SHADER(composite, PSHardware, "ps_5_0");
     const ShaderCode compBlendCode = IDEX_DX11_SHADER(composite, PSBlend, "ps_5_0");
+    const ShaderCode linearizeCode = IDEX_DX11_SHADER(composite, PSLinearize, "ps_5_0");
 #undef IDEX_DX11_SHADER
 
     auto vs = [&](const ShaderCode& c, ComPtr<ID3D11VertexShader>& out) {
@@ -679,7 +682,7 @@ bool Backend::Impl::Init() {
     };
     if (!vs(uiVsCode, uiVS) || !vs(blurVsCode, blurVS) || !vs(compVsCode, compositeVS) || !ps(uiPsCode, uiPS) ||
         !ps(downCode, blurDownPS) || !ps(upCode, blurUpPS) || !ps(copyCode, blurCopyPS) ||
-        !ps(compHwCode, compositeHwPS) || !ps(compBlendCode, compositeBlendPS))
+        !ps(compHwCode, compositeHwPS) || !ps(compBlendCode, compositeBlendPS) || !ps(linearizeCode, linearizePS))
         return false;
 
     const D3D11_INPUT_ELEMENT_DESC elements[] = {
@@ -758,7 +761,8 @@ void Backend::Impl::ReleaseDeviceObjects() {
     if (ctx && !options.preserveState) ctx->ClearState();
     valid = false;
     uiVS.Reset(), blurVS.Reset(), compositeVS.Reset();
-    uiPS.Reset(), blurDownPS.Reset(), blurUpPS.Reset(), blurCopyPS.Reset(), compositeHwPS.Reset(), compositeBlendPS.Reset();
+    uiPS.Reset(), blurDownPS.Reset(), blurUpPS.Reset(), blurCopyPS.Reset(), compositeHwPS.Reset(), compositeBlendPS.Reset(),
+        linearizePS.Reset();
     layout.Reset();
     blendPremul.Reset(), blendAdd.Reset(), blendScreen.Reset(), blendMultiply.Reset(), blendOpaque.Reset();
     rasterizer.Reset(), depthOff.Reset(), linearClamp.Reset();
@@ -768,7 +772,7 @@ void Backend::Impl::ReleaseDeviceObjects() {
     layerPool.clear();
     backdropChain = {};
     layerChain = {};
-    backdropCopy = {}, parentCopy = {}, resolveTex = {};
+    backdropCopy = {}, parentCopy = {}, resolveTex = {}, srgbProxy = {};
     targetRtv = nullptr;  // the host's view belongs to the old device
     atlasSrv = lutSrv = backdropSrv = nullptr;
     // Textures drop their GPU copies now (so nothing keeps the old device alive) and restore lazily.
@@ -869,10 +873,10 @@ void Backend::Impl::BindMainPipeline(const Target& t) {
     ctx->PSSetShaderResources(0, 4, srvs);
 }
 
-bool Backend::Impl::CopyRegion(const Target& src, const RectI& r, PoolTexture& dst) {
+bool Backend::Impl::CopyRegion(const Target& src, const RectI& r, PoolTexture& dst, bool renderTarget) {
     DXGI_FORMAT typeless = TypelessOf(src.format);
     DXGI_FORMAT readable = ReadableFormatOf(src.viewFormat);
-    if (!EnsurePoolTexture(device.Get(), dst, r.W(), r.H(), typeless, readable, false)) return false;
+    if (!EnsurePoolTexture(device.Get(), dst, r.W(), r.H(), typeless, readable, renderTarget)) return false;
 
     ID3D11Resource* from = src.tex.Get();
     UINT sub = src.subresource;
@@ -1082,6 +1086,31 @@ void Backend::Impl::Composite(const Target& parent, const PoolTexture& layer, co
     stats.drawCalls++;
 }
 
+// Draws `src` (UNORM, host-sized) over the whole host target typed _SRGB, writing linear values that the
+// hardware encodes back to the same bytes. Used for multisampled hosts, which cannot take a plain copy.
+void Backend::Impl::WriteLinear(const Target& host, const PoolTexture& src) {
+    CompositeConstants c{};
+    c.rect[2] = (float)host.w;
+    c.rect[3] = (float)host.h;
+    c.invTarget[0] = 1.0f / (float)host.w;
+    c.invTarget[1] = 1.0f / (float)host.h;
+    WriteCB(compositeCB.Get(), c);
+    ID3D11ShaderResourceView* nullSrv[2] = {};
+    ctx->PSSetShaderResources(0, 2, nullSrv);
+    ctx->OMSetRenderTargets(1, &host.rtv, nullptr);
+    D3D11_VIEWPORT vp{0, 0, (float)host.w, (float)host.h, 0, 1};
+    ctx->RSSetViewports(1, &vp);
+    ctx->OMSetBlendState(blendOpaque.Get(), nullptr, 0xFFFFFFFFu);
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ctx->VSSetShader(compositeVS.Get(), nullptr, 0);
+    ctx->VSSetConstantBuffers(0, 1, compositeCB.GetAddressOf());
+    ctx->PSSetShader(linearizePS.Get(), nullptr, 0);
+    ctx->PSSetShaderResources(0, 1, src.srv.GetAddressOf());
+    ctx->Draw(4, 0);
+    stats.drawCalls++;
+}
+
 // ===========================================================================
 // Backend
 // ===========================================================================
@@ -1159,18 +1188,24 @@ void Backend::Execute(const RenderFrame& frame) {
     m.stats = Stats{};
     if (!m.valid || !m.targetRtv || IsDeviceLost()) return;
 
-    Target main;
-    if (!DescribeTarget(m.targetRtv, main)) return;
-    // An sRGB view would encode our sRGB-space output a second time. When the resource is typeless, draw
-    // through a UNORM alias instead (made per frame: no reference to the host's buffer outlives Execute).
+    Target host;
+    if (!DescribeTarget(m.targetRtv, host)) return;
+    Target main = host;
+    // ideX blends in sRGB space, so an sRGB view would encode its output a second time. A typeless or UNORM
+    // resource (e.g. a flip-model back buffer with an _SRGB view) is drawn through a UNORM alias (made per
+    // frame: no reference to the host's buffer outlives Execute). A resource typed _SRGB cannot be aliased:
+    // the frame goes into a UNORM stand-in holding a copy of the host's contents, which is copied back.
     ComPtr<ID3D11RenderTargetView> unormAlias;
-    if (IsSrgb(main.viewFormat) && TypelessOf(main.format) == main.format) {
+    bool srgbProxy = false;
+    if (IsSrgb(host.viewFormat)) {
         D3D11_RENDER_TARGET_VIEW_DESC rd;
         m.targetRtv->GetDesc(&rd);
         rd.Format = ReadableFormatOf(rd.Format);
-        if (SUCCEEDED(m.device->CreateRenderTargetView(main.tex.Get(), &rd, &unormAlias))) {
+        if (!IsSrgb(host.format) && SUCCEEDED(m.device->CreateRenderTargetView(host.tex.Get(), &rd, &unormAlias))) {
             main.rtv = unormAlias.Get();
             main.viewFormat = rd.Format;
+        } else {
+            srgbProxy = true;
         }
     }
     // The frame's size drives the DIP -> clip transform; it normally equals the target size.
@@ -1180,6 +1215,22 @@ void Backend::Execute(const RenderFrame& frame) {
     m.viewportH = fh;
 
     if (m.options.preserveState) m.backup.Save(m.ctx.Get());
+
+    if (srgbProxy) {
+        const RectI all{0, 0, host.w, host.h};
+        if (frame.clear ? !EnsurePoolTexture(m.device.Get(), m.srgbProxy, host.w, host.h, TypelessOf(host.format),
+                                             ReadableFormatOf(host.viewFormat), true)
+                        : !m.CopyRegion(host, all, m.srgbProxy, true)) {
+            if (m.options.preserveState) m.backup.Restore(m.ctx.Get());
+            return;
+        }
+        main.rtv = m.srgbProxy.rtv.Get();
+        main.tex = m.srgbProxy.tex;
+        main.subresource = 0;
+        main.format = m.srgbProxy.format;
+        main.viewFormat = m.srgbProxy.viewFormat;
+        main.samples = 1;
+    }
 
     if (frame.clear) {
         const Color& c = frame.clearColor;
@@ -1293,6 +1344,18 @@ void Backend::Execute(const RenderFrame& frame) {
         ID3D11ShaderResourceView* nullSrv[4] = {};
         m.ctx->PSSetShaderResources(0, 4, nullSrv);
         m.backdropSrv = nullptr;
+    }
+
+    if (srgbProxy) {  // the stand-in's bytes are what the host target should hold
+        m.ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        if (host.samples > 1) {
+            m.WriteLinear(host, m.srgbProxy);
+            ID3D11ShaderResourceView* nullSrv = nullptr;
+            m.ctx->PSSetShaderResources(0, 1, &nullSrv);
+        } else {
+            D3D11_BOX box{0, 0, 0, (UINT)host.w, (UINT)host.h, 1};
+            m.ctx->CopySubresourceRegion(host.tex.Get(), host.subresource, 0, 0, 0, m.srgbProxy.tex.Get(), 0, &box);
+        }
     }
 
     if (m.options.preserveState) m.backup.Restore(m.ctx.Get());

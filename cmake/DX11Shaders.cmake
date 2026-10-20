@@ -23,6 +23,7 @@ set(IDEX_SHADER_ENTRY_POINTS
     "composite VSRect vs_5_0"
     "composite PSHardware ps_5_0"
     "composite PSBlend ps_5_0"
+    "composite PSLinearize ps_5_0"
 )
 set(IDEX_FXC_FLAGS /nologo /Ges /O3 /Qstrip_reflect /Qstrip_debug)
 # Hashed into the bytecode .inl together with the .hlsl text: a change of either makes it stale.
