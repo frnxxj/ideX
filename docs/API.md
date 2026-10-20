@@ -1,0 +1,142 @@
+# ideX API overview
+
+A map of the public API: what each module is for, its main types, and where to read the details.
+The headers under [`include/ideX`](../include/ideX) are the reference; each one starts with a usage
+comment. Everything lives in namespace `ideX` (UI in `ideX::ui`, Direct3D 11 in `ideX::dx11`, Win32 in
+`ideX::win32`). `#include <ideX/ideX.h>` pulls in the platform-independent parts.
+
+Which entry point to use:
+
+| You have | Use |
+|---|---|
+| nothing yet, want a window with UI | [`Application`](#application) |
+| your own Win32 + D3D11 app or game | [ImGui-style backends](#imgui-style-integration) (`ImplWin32_*`, `ImplDX11_*`) |
+| your own loop, want full control | [`ui::Context`](#ui) + [`Renderer`](#renderer-and-backends) + [`dx11::Backend`](#direct3d-11) |
+| only 2D drawing, no widgets | [`DrawList`](#drawing) + `Renderer` + a backend |
+
+## Core
+
+[`core/Base.h`](../include/ideX/core/Base.h), [`core/Math.h`](../include/ideX/core/Math.h),
+[`core/Color.h`](../include/ideX/core/Color.h), [`core/Input.h`](../include/ideX/core/Input.h)
+
+- `Vec2`, `Rect` (x, y, w, h), `CornerRadii`, `Transform2D` (2x3 affine). All positions are DIPs
+  (device-independent pixels); the pixel scale is applied by the renderer.
+- `Color`: float RGBA, straight alpha, sRGB. `Color::Hex(0xRRGGBB)`, `Colors::*`, conversions to and from
+  linear RGB, HSV, HSL, Oklab and Oklch, `Color::Mix(a, b, t, ColorSpace)`.
+- `Key`, `MouseButton`, `KeyMods`, `Cursor`: input types shared by the platform layers and the UI.
+
+## Drawing
+
+[`render/DrawList.h`](../include/ideX/render/DrawList.h), [`render/Paint.h`](../include/ideX/render/Paint.h),
+[`render/Path.h`](../include/ideX/render/Path.h), [`render/Font.h`](../include/ideX/render/Font.h),
+[`render/Svg.h`](../include/ideX/render/Svg.h)
+
+- `DrawList` records one frame of 2D drawing:
+  - shapes: `FillRect`, `FillRect4` (corner colors), `StrokeRect`, `FillCircle`, `StrokeCircle`,
+    `FillEllipse`, `StrokeEllipse`, `Line`, `Arc`, `Polyline`, `FillPolygon`, `Bezier`, `FillPath`,
+    `StrokePath`;
+  - effects: `Shadow` (drop / inner), `BackdropBlur`, `Noise`, `Image`, `Text`, `Svg`;
+  - state stacks: `PushClipRect` (optionally rounded), `PushTransform`, `PushOpacity`, `PushLayer`
+    (`LayerDesc`: opacity, `BlendMode`, blur).
+- `Paint`: `Solid`, `Linear`, `Radial`, `Angular`, `Diamond` gradients (up to 8 stops, interpolated in a
+  chosen `ColorSpace`), plus helpers `Vertical`, `Horizontal`, `LinearAngle`.
+- `Path` (move / line / quad / cubic / arc / close, `FillRule` non-zero or even-odd) and `StrokeStyle`
+  (width, joins, caps, dashes, trimming, alignment).
+- `Font`: `LoadFromFile`, `LoadFromMemory`, `SetDefault`, `AddFallback`, measuring (`MeasureWidth`,
+  `BreakLines`, `GetMetrics`). Glyphs are rasterized on demand into a shared atlas.
+- `SvgImage`: `LoadFromFile` / `LoadFromMemory`, drawn with `DrawList::Svg`. See the README for the
+  supported SVG subset.
+
+## Renderer and backends
+
+[`render/Renderer.h`](../include/ideX/render/Renderer.h), [`render/RenderBackend.h`](../include/ideX/render/RenderBackend.h)
+
+- `Renderer` merges DrawLists into one `RenderFrame` and hands it to an `IRenderBackend`. It owns the GPU
+  copies of the font atlas and the gradient LUT. `Render(lists, width, height, pixelScale, clear)`.
+  `InvalidateDeviceObjects()` after a device loss (atlas and LUT are re-uploaded on the next frame).
+- `IRenderBackend` is the contract every backend implements: `CreateTexture`, `UpdateTexture`, `Execute`.
+  `RenderBackend.h` documents the vertex / primitive / command encoding (`DrawVertex`, `GpuPrim`,
+  `DrawCmd`).
+- `ITexture` / `TexturePtr`: backend textures for `DrawList::Image` and `ui::Image`. Pixels are given
+  with straight alpha.
+
+## Direct3D 11
+
+[`backends/dx11/DX11Backend.h`](../include/ideX/backends/dx11/DX11Backend.h),
+[`backends/dx11/DX11SwapChain.h`](../include/ideX/backends/dx11/DX11SwapChain.h)
+
+- `dx11::CreateDevice(DeviceOptions, ...)`: hardware device (debug layer optional), WARP fallback or
+  `forceWarp`.
+- `dx11::Backend(device, context, BackendOptions)`: the D3D11 `IRenderBackend`. It never owns the device or
+  the target: `SetRenderTarget(rtv, w, h)` before each frame. Works on typeless, sRGB-view, typed `_SRGB`
+  and MSAA targets; `preserveState` saves and restores the host's pipeline state (overlay use).
+  - Textures: `CreateTexture` (RGBA8 stored premultiplied, images get mipmaps), `WrapTexture(srv, w, h,
+    format, premultiplied)` for host views.
+  - Device loss: `IsDeviceLost()`, `InvalidateDeviceObjects()`, `CreateDeviceObjects(newDevice, context)`;
+    textures from `CreateTexture` survive.
+  - `LastStats()`: draw calls, blur passes, layers, layer texture memory.
+  - Shaders are precompiled; `BackendOptions::debugShaders` compiles them at runtime with debug info
+    (loads `d3dcompiler_47.dll` on demand).
+- `dx11::SwapChain`: flip-model swap chain with a frame-latency waitable object, tearing support,
+  occlusion detection. `Present()` returns false when the device was removed.
+
+## Platform (Win32)
+
+[`platform/win32/Win32Platform.h`](../include/ideX/platform/win32/Win32Platform.h),
+[`platform/win32/Win32Fonts.h`](../include/ideX/platform/win32/Win32Fonts.h)
+
+- `win32::Window`: a DPI-aware window that translates messages into ui::Context input
+  (`SetInputTarget`), with `onResize`, `onPaint` and `onMessage` hooks.
+- `win32::PlatformServices`: cursor, clipboard and time for the UI. `win32::LoadSystemFonts()` makes
+  Segoe UI (with icon and symbol fallbacks) the default font.
+
+## UI
+
+[`ui/Context.h`](../include/ideX/ui/Context.h), [`ui/Widget.h`](../include/ideX/ui/Widget.h),
+[`ui/Layout.h`](../include/ideX/ui/Layout.h), [`ui/Theme.h`](../include/ideX/ui/Theme.h),
+[`ui/Style.h`](../include/ideX/ui/Style.h), [`ui/Widgets.h`](../include/ideX/ui/Widgets.h)
+
+- `ui::Context` owns the widget tree (`Root()`, `Overlay()`), takes input (`OnMouseMove`, `OnKey`,
+  `OnTextInput`, ...), and per frame runs `Update(dt)` then `Render()`, which returns the UI's DrawList.
+  `NeedsRedraw()` / `TimeUntilNextRedraw()` let a host render only when something changes.
+- `ui::Widget`: retained widgets. `parent->Add<T>(args...)` creates children; `layout` (flex-like rows and
+  columns, `Length::Fill()`, gaps, padding), style, animations and the virtual hooks `OnMeasure`,
+  `OnPaint`, `OnUpdate` and input handlers for custom widgets (see "Custom widgets" in the README).
+- Widgets ([`ui/widgets/`](../include/ideX/ui/widgets)): `Button`, `Checkbox`, `Toggle`, `Slider`,
+  `ProgressBar`, `TextBox`, `ComboBox`, `Tabs`, `ScrollView`, `Panel`, `Window` (glass, draggable),
+  `Label`, `Image`, `Separator`, `SvgIcon`, `Tooltip`.
+- `Theme` (dark and light) supplies colors, radii and fonts; widgets animate state changes.
+
+## Animation
+
+[`anim/Anim.h`](../include/ideX/anim/Anim.h) and the headers next to it
+
+- `Animated<T>`: a value that moves to its target with a `Spring` or a tween (`Easing`), for any type with
+  `AnimTraits` (floats, `Vec2`, `Color`, `Rect`, ...).
+- `Tween`, `Keyframes`, `Timeline` for scripted sequences; `Animator` drives them and reports whether
+  anything is still running.
+
+## ImGui-style integration
+
+[`Integration.h`](../include/ideX/Integration.h), [`impl/ideX_impl_win32.h`](../include/ideX/impl/ideX_impl_win32.h),
+[`impl/ideX_impl_dx11.h`](../include/ideX/impl/ideX_impl_dx11.h)
+
+- Frame API around a global context: `CreateContext`, `DestroyContext`, `GetRoot`, `NewFrame`, `Render`,
+  `GetDrawData`, `GetIO` (`FrameIO`: `deltaTime`, `displaySize`, `pixelScale`, `wantCaptureMouse`,
+  `wantCaptureKeyboard`, `needsRedraw`), `GetBackgroundDrawList` / `GetForegroundDrawList`.
+- Win32: `ImplWin32_EnableDpiAwareness`, `ImplWin32_Init(hwnd)`, `ImplWin32_NewFrame`,
+  `ImplWin32_WndProcHandler`, `ImplWin32_Shutdown`.
+- D3D11: `ImplDX11_Init(device, context)`, `ImplDX11_NewFrame`, `ImplDX11_RenderDrawData(drawData, rtv)`,
+  `ImplDX11_Shutdown`, `ImplDX11_CreateTexture`, `ImplDX11_WrapTexture`, and for device loss
+  `ImplDX11_IsDeviceLost`, `ImplDX11_InvalidateDeviceObjects`, `ImplDX11_CreateDeviceObjects`.
+- Complete example: [`examples/dropin_dx11/main.cpp`](../examples/dropin_dx11/main.cpp).
+
+## Application
+
+[`app/Application.h`](../include/ideX/app/Application.h)
+
+- `Application(AppDesc)`: window + D3D11 device + swap chain + Renderer + ui::Context in one object.
+  `Root()`, `Context()`, `onUpdate(dt)`, `onDraw(background, foreground)`, `Run()`, `Quit()`,
+  `RequestRedraw()`. Renders on demand (an idle app uses no CPU or GPU) and recreates the device after a
+  device loss (`SimulateDeviceLoss()` tests that path).
+- Complete example: [`examples/demo/main.cpp`](../examples/demo/main.cpp).

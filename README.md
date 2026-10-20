@@ -8,6 +8,9 @@ The first target is **Direct3D 11 + Win32**. The core is platform-independent: r
 through the `IRenderBackend` contract, so DX12, Vulkan, OpenGL, Linux and macOS can be added as new
 backends without touching UI code.
 
+Documentation: this README (building, integration, examples), the [API overview](docs/API.md) (every
+module and where its reference header is) and the [changelog](CHANGELOG.md).
+
 ![backend_test: primitives, gradients, shadows, text, noise, backdrop blur and blend modes](docs/images/backend_test.png)
 
 ## Features
@@ -72,7 +75,7 @@ ctest --test-dir build -C Release
 Examples after the build:
 
 - `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects, animations and SVG (`--tab 4` opens the SVG page).
-- `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG, `--warp` renders with the WARP software rasterizer, `--device-loss` (with `--screenshot`) recreates the device and checks that the frame comes out the same.
+- `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG, `--warp` renders with the WARP software rasterizer, `--device-loss` (with `--screenshot`) recreates the device and checks that the frame comes out the same, `--embedded-out dir` also saves the embedded-mode host targets (typeless, MSAA, typed sRGB) there.
 - `build/examples/dropin_dx11/Release/dropin_dx11.exe`: a plain Win32 + D3D11 app with ideX added through the ImGui-style backends (`--frames N`, `--warp`, `--simulate-device-loss N`, `--screenshot file.png`).
 
 ## Quick start
