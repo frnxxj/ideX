@@ -1,0 +1,25 @@
+# Text files are stored and checked out with LF line endings on every platform, so core.autocrlf
+# settings no longer matter (no CRLF warnings, identical generated files everywhere).
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sln text eol=crlf
+
+# Binary files: never touched.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.ttc binary
+*.woff binary
+*.woff2 binary
+*.cso binary
+*.dds binary
+*.exe binary
+*.dll binary
+*.lib binary
+*.pdb binary
