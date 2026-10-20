@@ -414,7 +414,7 @@ Vec2 MenuBar::OnMeasure(Vec2 available) {
     const Theme& t = GetTheme();
     float w = 0.0f;
     for (const Entry& e : entries_) w += MeasureText(t.Font(), t.fontSize, e.title).x + kMenuBarTitlePadX * 2.0f;
-    float h = LineHeight(t.Font(), t.fontSize) + 10.0f;
+    float h = TextLineHeight(t.Font(), t.fontSize) + 10.0f;
     return {std::isfinite(available.x) ? std::max(w, available.x) : w, h};
 }
 

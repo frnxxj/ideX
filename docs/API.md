@@ -42,6 +42,10 @@ Which entry point to use:
   chosen `ColorSpace`), plus helpers `Vertical`, `Horizontal`, `LinearAngle`.
 - `Path` (move / line / quad / cubic / arc / close, `FillRule` non-zero or even-odd) and `StrokeStyle`
   (width, joins, caps, dashes, trimming, alignment).
+- `TextSpacing` (Figma-style text properties): `LineHeight` (`Auto`, `Px`, `Percent`, `Multiple`), `LetterSpacing`
+  (`Px`, `Percent`), `paragraphSpacing`. Accepted by `TextLayout`, `TextOptions::spacing`, `DrawList::Text`,
+  `Font::Measure` / `MeasureWidth` / `BreakLines` / `CaretOffset` / `HitTest`, `Label::spacing`, `TextBox::spacing`
+  and `Theme::textSpacing` (default for Label and TextBox).
 - `Font`: `LoadFromFile`, `LoadFromMemory`, `SetDefault`, `AddFallback`, measuring (`MeasureWidth`,
   `BreakLines`, `GetMetrics`). Glyphs are rasterized on demand into a shared atlas.
 - `SvgImage`: `LoadFromFile` / `LoadFromMemory`, drawn with `DrawList::Svg`. See the README for the

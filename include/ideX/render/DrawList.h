@@ -35,6 +35,9 @@ struct TextOptions {
     TextVAlign valign = TextVAlign::Top;
     bool wrap = false;      // wrap at word boundaries to the box width
     bool ellipsis = false;  // cut overflowing single line with "..."
+    // Line height, letter spacing, paragraph spacing. Used when drawing a string; a TextLayout carries
+    // its own spacing (TextLayout::Set / Update), so this field is ignored for it.
+    TextSpacing spacing;
 };
 
 // Gradient stops referenced by primitives (GpuPrim::info.z); resolved to LUT rows by the Renderer.
@@ -114,7 +117,8 @@ public:
     void Image(ITexture* texture, const Rect& dst, const Rect& uv = {0, 0, 1, 1}, Color tint = Colors::White,
                const CornerRadii& radii = {});
     // Single or multi-line ('\n') text, `topLeft` is the top of the first line box.
-    void Text(const FontPtr& font, float size, Vec2 topLeft, std::string_view text, const Paint& p);
+    void Text(const FontPtr& font, float size, Vec2 topLeft, std::string_view text, const Paint& p,
+              const TextSpacing& spacing = {});
     // Text laid out inside a box (alignment, wrapping, ellipsis).
     void Text(const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& p,
               const TextOptions& options);

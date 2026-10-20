@@ -2,6 +2,7 @@
 
 #include "ControlState.h"
 
+#include <optional>
 #include <vector>
 
 namespace ideX::ui {
@@ -37,6 +38,9 @@ public:
     u32 passwordChar = 0x2022;  // bullet
     size_t undoLimit = 200;     // undo steps kept
     bool frameless = false;     // no background / border / focus glow (embedded in other controls)
+    // Line height and letter spacing (rows have a uniform height, so paragraph spacing is not used).
+    // nullopt = Theme::textSpacing.
+    std::optional<TextSpacing> spacing;
     std::function<void(const std::string&)> onChange;
     std::function<void(const std::string&)> onSubmit;  // Enter (Ctrl+Enter in multiline mode)
 
@@ -103,6 +107,7 @@ private:
 
     float FontSize() const;
     float LineH() const;
+    TextSpacing Spacing() const;  // resolved, paragraph spacing removed
     Rect TextArea() const;
     bool Wraps() const { return multiline && wrap && !password; }
     void EnsureLayout();
@@ -155,6 +160,7 @@ private:
     float layoutWidth_ = -1.0f;
     float layoutSize_ = 0.0f;
     const void* layoutFont_ = nullptr;
+    TextSpacing layoutSpacing_;
     u32 layoutFlags_ = 0;
     float contentW_ = 0.0f;
 

@@ -86,7 +86,13 @@ TextBox::TextBox(std::string text, std::string ph) : placeholder(std::move(ph)),
 }
 
 float TextBox::FontSize() const { return fontSize > 0.0f ? fontSize : GetTheme().fontSize; }
-float TextBox::LineH() const { return LineHeight(GetTheme().Font(), FontSize()); }
+float TextBox::LineH() const { return TextLineHeight(GetTheme().Font(), FontSize(), Spacing()); }
+
+TextSpacing TextBox::Spacing() const {
+    TextSpacing s = spacing ? *spacing : GetTheme().textSpacing;
+    s.paragraphSpacing = 0.0f;  // rows have a uniform height in the editor
+    return s;
+}
 Rect TextBox::TextArea() const { return ContentRect(); }
 
 // ===========================================================================
@@ -121,13 +127,16 @@ void TextBox::EnsureLayout() {
     const float size = FontSize();
     const float width = Wraps() ? std::max(1.0f, TextArea().w - 2.0f) : 0.0f;
     const u32 flags = (password ? 1u : 0u) | (multiline ? 2u : 0u) | (wrap ? 4u : 0u) | (passwordChar << 3);
-    if (!layoutDirty_ && width == layoutWidth_ && size == layoutSize_ && font.get() == layoutFont_ && flags == layoutFlags_)
+    const TextSpacing sp = Spacing();
+    if (!layoutDirty_ && width == layoutWidth_ && size == layoutSize_ && font.get() == layoutFont_ && flags == layoutFlags_ &&
+        sp == layoutSpacing_)
         return;
     layoutDirty_ = false;
     layoutFlags_ = flags;
     layoutWidth_ = width;
     layoutSize_ = size;
     layoutFont_ = font.get();
+    layoutSpacing_ = sp;
 
     if (password) {
         std::string mask;
@@ -148,7 +157,7 @@ void TextBox::EnsureLayout() {
     lines_.clear();
     if (multiline && !password) {
         static thread_local std::vector<TextLine> broken;
-        if (font) font->BreakLines(view_, size, width, broken);
+        if (font) font->BreakLines(view_, size, width, broken, Spacing());
         else TbBreakNoFont(view_, size * kNoFontAdvance, width, broken);
         for (size_t i = 0; i < broken.size(); ++i) {
             Line l;
@@ -176,14 +185,14 @@ float TextBox::XOfView(size_t v) const {
     size_t extentEnd = std::min(l.hardBreak ? l.next - 1 : l.next, view_.size());
     v = std::clamp(v, l.begin, extentEnd);
     std::string_view s = std::string_view(view_).substr(l.begin, extentEnd - l.begin);
-    if (const FontPtr& font = GetTheme().Font()) return font->CaretOffset(s, FontSize(), v - l.begin);
+    if (const FontPtr& font = GetTheme().Font()) return font->CaretOffset(s, FontSize(), v - l.begin, Spacing());
     return float(CountCodepoints(s.substr(0, v - l.begin))) * FontSize() * kNoFontAdvance;
 }
 
 size_t TextBox::ViewAt(size_t line, float x) const {
     const Line& l = lines_[std::min(line, lines_.size() - 1)];
     std::string_view s = std::string_view(view_).substr(l.begin, l.end - l.begin);
-    if (const FontPtr& font = GetTheme().Font()) return l.begin + std::min(font->HitTest(s, FontSize(), x), s.size());
+    if (const FontPtr& font = GetTheme().Font()) return l.begin + std::min(font->HitTest(s, FontSize(), x, Spacing()), s.size());
     long n = std::lround(std::max(0.0f, x) / (FontSize() * kNoFontAdvance));
     return l.begin + TbAdvance(s, 0, size_t(std::max(0L, n)));
 }
@@ -457,7 +466,7 @@ void TextBox::OnUpdate(float) {
 Vec2 TextBox::OnMeasure(Vec2 available) {
     const Theme& t = GetTheme();
     float w = std::isfinite(available.x) && available.x > 0.0f ? std::min(available.x, 220.0f) : 200.0f;
-    float lh = LineHeight(t.Font(), FontSize());
+    float lh = LineH();
     float h = std::max(lh, t.controlHeight - layout.padding.VerticalSum());
     if (multiline) h = std::max(h, lh * float(std::max(1, visibleLines)));
     return {w, h};
@@ -520,16 +529,19 @@ void TextBox::OnPaint(DrawList& dl) {
         spans(ToView(std::min(anchor_, caret_)), ToView(std::max(anchor_, caret_)),
               [&](const Rect& rr) { dl.FillRect(rr, sel, CornerRadii(2.0f)); });
     }
+    const TextSpacing sp = Spacing();
     if (font) {
+        // Each row is drawn as a one-line block of height `lh` (the glyphs centered in it).
         if (!view_.empty()) {
             Color color = IsEnabled() ? t.text : t.textDisabled;
             for (size_t i = first; i <= last; ++i) {
                 const Line& l = lines_[i];
                 if (l.end > l.begin)
-                    dl.Text(font, size, Vec2{x0, y0 + float(i) * lh}, std::string_view(view_).substr(l.begin, l.end - l.begin), color);
+                    dl.Text(font, size, Vec2{x0, y0 + float(i) * lh}, std::string_view(view_).substr(l.begin, l.end - l.begin),
+                            color, sp);
             }
         } else if (!placeholder.empty()) {
-            dl.Text(font, size, Vec2{area.x, y0}, placeholder, t.textMuted.MultiplyAlpha(0.8f));
+            dl.Text(font, size, Vec2{area.x, y0}, placeholder, t.textMuted.MultiplyAlpha(0.8f), sp);
         }
     }
     if (composing_ && !comp_.empty()) {
@@ -542,7 +554,10 @@ void TextBox::OnPaint(DrawList& dl) {
     if (IsFocused() && !readOnly) {
         double elapsed = GetContext() ? GetContext()->Time() - blinkStart_ : 0.0;
         bool on = composing_ || std::fmod(std::max(0.0, elapsed), kBlinkPeriod) < kBlinkPeriod * 0.5;
-        if (on) dl.FillRect({x0 + caretX_.Value() - 0.75f, y0 + caretY_.Value() + 1.0f, 1.5f, lh - 2.0f}, t.accent, CornerRadii(0.75f));
+        // The caret spans the glyphs, not the whole row: a tall line height would stretch it.
+        const float caretH = std::min(lh, TextLineHeight(font, size)) - 2.0f;
+        const float caretY = y0 + caretY_.Value() + (lh - caretH) * 0.5f;
+        if (on) dl.FillRect({x0 + caretX_.Value() - 0.75f, caretY, 1.5f, caretH}, t.accent, CornerRadii(0.75f));
     }
     dl.PopClipRect();
 

@@ -20,7 +20,7 @@ module and where its reference header is) and the [changelog](CHANGELOG.md).
 - **Effects.** Background blur (Dual Kawase), Gaussian drop and inner shadows, noise, layers with opacity, blur and 17 blend modes, rounded clips.
 - **Colors.** `Color` plus separate `RGBA8`, `HSV`, `HSL`, `Oklab` and `Oklch` structs, and hex literals.
 - **SVG.** Load SVG files and draw them through DrawList with cached meshes, fit modes and tinting; `SvgIcon` widget for themed icons.
-- **Text.** HarfBuzz shaping (ligatures, GPOS kerning, marks, Arabic / Hebrew / Indic scripts), bidirectional text, COLR color emoji, FreeType rasterization into a shared glyph atlas with LRU eviction, subpixel positioning, word wrapping and ellipsis, fallback fonts, cached layouts (`TextLayout`).
+- **Text.** HarfBuzz shaping (ligatures, GPOS kerning, marks, Arabic / Hebrew / Indic scripts), bidirectional text, COLR color emoji, FreeType rasterization into a shared glyph atlas with LRU eviction, subpixel positioning, word wrapping and ellipsis, Figma-style line height / letter spacing / paragraph spacing, fallback fonts, cached layouts (`TextLayout`).
 - **Animation.** Analytically solved springs (stable at any dt), easing and cubic-bezier curves, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
 - **UI.** Widget tree, flex layout, themes, tooltips, popups, modal dialogs, focus with Tab and arrow-key (spatial) navigation, UI Automation for screen readers on Windows, group opacity (fading containers composite as one layer), RTTI-free type queries (works with `/GR-`). Widgets: Panel, Label, Button, Checkbox, Toggle, RadioButton / RadioGroup, Slider, NumberBox (numeric input, drag value, spin box), ProgressBar, Spinner, TextBox (single / multi-line, undo / redo, password, IME composition), ScrollView, ComboBox, Tabs, Window, Dialog, MenuBar / Menu / context menus, ColorPicker, TreeView, Table (resizable, sortable columns), VirtualList (millions of rows), Splitter, Image, SvgIcon, Separator. Docking is not implemented yet.
 - **Two DX11 modes.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` on top of their frame (overlay). In embedded mode the D3D11 state is saved and restored.
@@ -221,6 +221,32 @@ float caret = layout.CaretX(byteIndex);        // cluster-aware, RTL aware
 ![Text: GPOS kerning, ligatures, Cyrillic, Hebrew, Arabic, mixed bidi, Indic, color emoji, RTL ellipsis](docs/images/text_shaping.png)
 
 `build/tests/render/<Config>/ideX_text_shot.exe out.png` regenerates this picture without a GPU.
+
+### Line height, letter spacing, paragraph spacing
+
+`TextSpacing` works like Figma's text properties. Line height can be `Auto` (the font's own),
+fixed pixels, or a percentage of the font size; the glyphs sit centered in each line box. Letter spacing is
+in pixels or a percentage of the font size (optional ligatures are turned off while it is not zero).
+Paragraph spacing adds space after every `'\n'`.
+
+```cpp
+ideX::TextSpacing spacing;
+spacing.lineHeight = ideX::LineHeight::Percent(150);       // or Px(24), Multiple(1.5), Auto()
+spacing.letterSpacing = ideX::LetterSpacing::Percent(2);   // or Px(0.5); negative tightens
+spacing.paragraphSpacing = 12.0f;
+
+dl.Text(font, 16.0f, {20, 20}, text, color, spacing);                  // immediate
+dl.Text(font, 16.0f, box, text, color, {.wrap = true, .spacing = spacing});
+layout.Update(font, 14.0f, text, wrapWidth, spacing);                  // TextLayout carries its spacing
+font->Measure(text, 14.0f, wrapWidth, spacing);                        // same numbers for measuring
+
+label->spacing = spacing;                // per widget (Label, TextBox)...
+theme.textSpacing = spacing;             // ...or the default for every Label and TextBox
+```
+
+`TextBox` uses the line height and letter spacing (its rows keep a uniform height, so paragraph spacing
+does not apply there). Other controls (buttons, menus, tabs) keep the font's metrics. The Controls page of
+the demo has a "Typography" card with live sliders.
 
 ## Animation
 

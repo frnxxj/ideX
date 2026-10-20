@@ -685,8 +685,11 @@ void DrawList::Image(ITexture* texture, const Rect& dst, const Rect& uv, Color t
     CommitDraw(start, texture, true);
 }
 
-void DrawList::Text(const FontPtr& font, float size, Vec2 topLeft, std::string_view text, const Paint& p) {
-    TextLines(font, size, Rect(topLeft, Vec2(0.0f)), text, p, TextOptions{}, false);
+void DrawList::Text(const FontPtr& font, float size, Vec2 topLeft, std::string_view text, const Paint& p,
+                    const TextSpacing& spacing) {
+    TextOptions o;
+    o.spacing = spacing;
+    TextLines(font, size, Rect(topLeft, Vec2(0.0f)), text, p, o, false);
 }
 
 void DrawList::Text(const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& p,
@@ -710,7 +713,7 @@ void DrawList::TextLines(const FontPtr& fontIn, float size, const Rect& box, std
         return;
     TextLayout& layout = GetScratch().layout;
     bool wrap = boxed && options.wrap && box.w > 0.0f;
-    layout.Set(fontPtr, size, text, wrap ? box.w : 0.0f);
+    layout.Set(fontPtr, size, text, wrap ? box.w : 0.0f, options.spacing);
     DrawLayout(layout, box, p, options, boxed);
     layout.Clear();  // keeps the buffers, releases the font
 }
@@ -728,8 +731,11 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
     const std::vector<PositionedGlyph>& glyphs = layout.Glyphs();
 
     FontMetrics m = font.GetMetrics(size);
-    float lh = m.lineHeight;
-    float halfLeading = (lh - m.ascent - m.descent) * 0.5f;
+    // Line boxes come from the layout (its spacing's line height, paragraph spacing in the line tops);
+    // the glyphs sit centered in each box: half of the extra space above, half below (Figma / CSS).
+    const float lh = layout.LineHeight() > 0.0f ? layout.LineHeight() : m.lineHeight;
+    const float halfLeading = (lh - m.ascent - m.descent) * 0.5f;
+    const float letterSpacing = layout.Spacing().letterSpacing.Resolve(size);
     const bool wrapped = layout.MaxWidth() > 0.0f;
 
     // Ellipsis: cut overflowing lines (no wrap) or the last line that fits in the box (wrap).
@@ -738,7 +744,8 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
     bool forceLastEllipsis = false;
     if (boxed && options.ellipsis) {
         if (wrapped) {
-            size_t maxLines = size_t(std::max(1.0f, std::floor(box.h / lh + 0.01f)));
+            size_t maxLines = 1;  // lines whose box fits into the box height (at least one)
+            while (maxLines < lineCount && lines[maxLines].top + lh <= box.h + 0.01f) ++maxLines;
             if (lineCount > maxLines) {
                 lineCount = maxLines;
                 forceLastEllipsis = true;
@@ -754,14 +761,14 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
     if (boxed && options.ellipsis) {
         const bool hasEllipsisGlyph = font.FindGlyph(0x2026).index != 0;
         ellipsisW = LayoutRun(font, hasEllipsisGlyph ? std::string_view("\xE2\x80\xA6") : std::string_view("..."), size,
-                              ellipsis);
+                              ellipsis, letterSpacing);
     }
 
-    float blockH = float(lineCount) * lh;
-    float y = box.y;
+    const float blockH = lines[lineCount - 1].top + lh;
+    float y0 = box.y;
     if (boxed) {
-        if (options.valign == TextVAlign::Center) y += (box.h - blockH) * 0.5f;
-        else if (options.valign == TextVAlign::Bottom) y += box.h - blockH;
+        if (options.valign == TextVAlign::Center) y0 += (box.h - blockH) * 0.5f;
+        else if (options.valign == TextVAlign::Bottom) y0 += box.h - blockH;
     }
     Rect paintBounds = box;
     if (!boxed) {
@@ -771,8 +778,9 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
     }
 
     u32 prim = ~0u;
-    for (size_t i = 0; i < lineCount; ++i, y += lh) {
+    for (size_t i = 0; i < lineCount; ++i) {
         const TextLine& line = lines[i];
+        const float y = y0 + line.top;
         std::span<const PositionedGlyph> run(glyphs.data() + line.glyphBegin, line.glyphEnd - line.glyphBegin);
         float width = line.width;
         bool cut = false;
@@ -805,7 +813,7 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
                 while (keep < run.size() && run[keep].cluster < keepEnd) ++keep;
                 run = run.first(keep);
             } else {
-                keepW = LayoutRun(font, text.substr(line.begin, keepEnd - line.begin), size, s.cutGlyphs);
+                keepW = LayoutRun(font, text.substr(line.begin, keepEnd - line.begin), size, s.cutGlyphs, letterSpacing);
                 run = s.cutGlyphs;
             }
             width = keepW + ellipsisW;

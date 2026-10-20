@@ -35,7 +35,8 @@ public:
     ParagraphShaper(const ParagraphShaper&) = delete;
     ParagraphShaper& operator=(const ParagraphShaper&) = delete;
 
-    void Analyze(const Font& font, std::string_view paragraph, float size);
+    // `letterSpacing` (DIPs) is added after every cluster; non-zero also turns optional ligatures off.
+    void Analyze(const Font& font, std::string_view paragraph, float size, float letterSpacing = 0.0f);
     const std::vector<ShapedChar>& Chars() const { return chars_; }
     u8 ParagraphLevel() const { return paraLevel_; }
     float Width() const { return width_; }
@@ -65,6 +66,7 @@ private:
 
     const Font* font_ = nullptr;
     float size_ = 0.0f;
+    float letterSpacing_ = 0.0f;
     std::string_view text_;
     u8 paraLevel_ = 0;
     float width_ = 0.0f;

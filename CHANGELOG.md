@@ -7,6 +7,10 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 ## [Unreleased]
 
 ### Added
+- Text spacing like Figma: `TextSpacing` with `LineHeight` (Auto / Px / Percent / Multiple), `LetterSpacing`
+  (Px / Percent) and paragraph spacing, used by `TextLayout`, `DrawList::Text` (`TextOptions::spacing`),
+  `Font` measuring, `Label::spacing`, `TextBox::spacing` and `Theme::textSpacing`. `TextLine::top`,
+  `TextLayout::LineAtY()`. Demo: "Typography" card with live sliders on the Controls page.
 - Direct3D 11 device-loss recovery: `dx11::Backend::IsDeviceLost()`, `InvalidateDeviceObjects()`,
   `CreateDeviceObjects()`; `Renderer::InvalidateDeviceObjects()`; `ImplDX11_IsDeviceLost()`,
   `ImplDX11_InvalidateDeviceObjects()`, `ImplDX11_CreateDeviceObjects()`. Textures made by the backend keep a
