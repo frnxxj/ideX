@@ -8,6 +8,7 @@
 //   --warp                            use the WARP software rasterizer (reference images)
 //   --device-loss                     with --screenshot: recreate the device and check the frame is unchanged
 //   --debug-shaders                   compile the HLSL at runtime (BackendOptions::debugShaders)
+//   --embedded-out <dir>              with --screenshot: also save the embedded-mode host targets there
 #include "ideX/backends/dx11/DX11Backend.h"
 #include "ideX/backends/dx11/DX11SwapChain.h"
 #include "ideX/platform/win32/Win32Platform.h"
@@ -949,9 +950,9 @@ struct HostTarget {
 
 // Binds sentinel host state, runs Execute into an offscreen host target (cleared to a color first, so the
 // UI is composited over existing contents) and checks the state came back. `out` receives the target's
-// bytes (resolved when multisampled).
+// bytes (resolved when multisampled); they are also saved as PNG into `outDir` when it is not empty.
 bool CheckStatePreserved(ID3D11Device* dev, ID3D11DeviceContext* ctx, dx11::Backend& backend, const RenderFrame& frame,
-                         int w, int h, const HostTarget& host, Pixels& out) {
+                         int w, int h, const HostTarget& host, Pixels& out, const std::wstring& outDir) {
     D3D11_TEXTURE2D_DESC td{};
     td.Width = (UINT)w;
     td.Height = (UINT)h;
@@ -1035,7 +1036,7 @@ bool CheckStatePreserved(ID3D11Device* dev, ID3D11DeviceContext* ctx, dx11::Back
     for (int y = 0; y < h; ++y)
         std::memcpy(&out.data[size_t(y) * w * 4], (const u8*)m.pData + size_t(y) * m.RowPitch, size_t(w) * 4);
     ctx->Unmap(staging.Get(), 0);
-    SavePng(host.file, w, h, out.data.data(), UINT(w * 4), Crop{}, true);
+    if (!outDir.empty()) SavePng((outDir + L"/" + host.file).c_str(), w, h, out.data.data(), UINT(w * 4), Crop{}, true);
     return ok;
 }
 
@@ -1047,6 +1048,7 @@ int main(int argc, char** argv) {
     bool warp = false;
     bool deviceLossTest = false;
     bool debugShaders = false;
+    const char* embeddedOut = nullptr;
     float scaleOverride = 0;
     std::vector<std::pair<Crop, std::string>> zooms;
     for (int i = 1; i < argc; ++i) {
@@ -1055,6 +1057,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--warp")) warp = true;
         else if (!std::strcmp(argv[i], "--device-loss")) deviceLossTest = true;
         else if (!std::strcmp(argv[i], "--debug-shaders")) debugShaders = true;
+        else if (!std::strcmp(argv[i], "--embedded-out") && i + 1 < argc) embeddedOut = argv[++i];
         else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scaleOverride = (float)std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--zoom") && i + 6 < argc) {
             Crop c{std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), std::atoi(argv[i + 3]), std::atoi(argv[i + 4]),
@@ -1193,7 +1196,8 @@ int main(int argc, char** argv) {
         bool embeddedOk = true;
         for (int i = 0; i < 4; ++i) {
             const bool preserved =
-                CheckStatePreserved(device.Get(), context.Get(), backend, frame, 1280, 900, hosts[i], hostPixels[i]);
+                CheckStatePreserved(device.Get(), context.Get(), backend, frame, 1280, 900, hosts[i], hostPixels[i],
+                                    embeddedOut ? win32::Utf8ToWide(embeddedOut) : std::wstring());
             std::printf("embedded, %s host target: state preserved %s", hosts[i].name, preserved ? "OK" : "FAILED");
             embeddedOk &= preserved;
             if (i >= 2) {  // typed sRGB vs. the typeless reference with the same sample count
