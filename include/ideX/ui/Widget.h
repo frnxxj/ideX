@@ -263,6 +263,10 @@ public:
     virtual bool OnKeyDown(const KeyEvent& e);
     virtual bool OnKeyUp(const KeyEvent& /*e*/) { return false; }
     virtual bool OnTextInput(u32 /*codepoint*/) { return false; }
+    // IME composition (see CompositionEvent); text widgets show the string at their caret.
+    virtual bool OnComposition(const CompositionEvent& /*e*/) { return false; }
+    // Text-input widgets: caret rectangle in screen DIPs (the platform puts the IME window there).
+    virtual bool TextInputCaret(Rect& /*screenRect*/) const { return false; }
     virtual void OnFocusChanged(bool /*focused*/) {}
     // A descendant received keyboard focus (scroll views bring it into view).
     virtual void OnDescendantFocused(Widget* /*w*/) {}

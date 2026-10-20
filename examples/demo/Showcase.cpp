@@ -142,13 +142,24 @@ void BuildWidgetsPage(Widget* page, Context& ctx) {
 
     // --- Inputs ---------------------------------------------------------------------------------
     {
-        Widget* card = Card(right, "Text input", "Caret glides, selection with mouse or Shift, Ctrl+C/X/V, Ctrl+arrows.");
+        Widget* card = Card(right, "Text input", "Caret glides, selection with mouse or Shift, Ctrl+C/X/V, Ctrl+Z/Y, IME composition.");
         auto* name = card->Add<TextBox>("", "Your name");
         name->layout.width = Length::Fill();
         auto* hello = card->Add<Label>("Hello, stranger!", Label::Role::Muted);
         name->onChange = [hello](const std::string& s) { hello->text = "Hello, " + (s.empty() ? std::string("stranger") : s) + "!"; };
         auto* longText = card->Add<TextBox>("A long line of text that scrolls horizontally when the caret moves past the edge");
         longText->layout.width = Length::Fill();
+        auto* secret = card->Add<TextBox>("hunter2", "Password");
+        secret->password = true;
+        secret->layout.width = Length::Fill();
+        secret->tooltip = "Password mode: masked, copying disabled";
+        auto* notes = card->Add<TextBox>(
+            "Multi-line text box: long lines wrap at word boundaries, Enter starts a new line and the view "
+            "scrolls on a spring.\nUp / Down keep the column, PageUp / PageDown move by a page.\n\nUndo with Ctrl+Z.",
+            "Notes");
+        notes->multiline = true;
+        notes->visibleLines = 4;
+        notes->layout.width = Length::Fill();
     }
     {
         Widget* card = Card(right, "Values", "Slider thumb rides a spring; the bar follows with its own.");

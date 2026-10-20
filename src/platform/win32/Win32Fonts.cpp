@@ -45,4 +45,20 @@ SystemFonts LoadSystemFonts(bool setDefault) {
     return fonts;
 }
 
+int AddCjkFallbacks(const FontPtr& font, bool japanese, bool chinese, bool korean) {
+    if (!font) return 0;
+    int added = 0;
+    auto attach = [&](std::string_view file) {
+        std::string path = SystemFontPath(file);
+        if (FontPtr f = path.empty() ? nullptr : Font::LoadFromFile(path)) {
+            font->AddFallback(std::move(f));
+            ++added;
+        }
+    };
+    if (japanese) attach("YuGothM.ttc");
+    if (chinese) attach("msyh.ttc");
+    if (korean) attach("malgun.ttf");
+    return added;
+}
+
 } // namespace ideX::win32

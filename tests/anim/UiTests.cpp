@@ -509,6 +509,236 @@ TEST(TextBox_Editing) {
     CHECK(submitted == 1);
 }
 
+TEST(TextBox_UndoRedo) {
+    Fixture f;
+    auto* tb = f.root->Add<TextBox>();
+    f.Frame();
+    tb->Focus();
+    f.Type("hello world");
+    CHECK(tb->CanUndo());
+    // Typing is coalesced word by word: one undo removes "world", the next " hello".
+    f.Key(Key::Z, Ctrl());
+    CHECK(tb->Text() == "hello ");
+    f.Key(Key::Z, Ctrl());
+    CHECK(tb->Text().empty());
+    CHECK(!tb->CanUndo());
+    f.Key(Key::Y, Ctrl());
+    CHECK(tb->Text() == "hello ");
+    KeyMods ctrlShift = Ctrl();
+    ctrlShift.shift = true;
+    f.Key(Key::Z, ctrlShift);
+    CHECK(tb->Text() == "hello world");
+    CHECK(tb->Caret() == 11);
+    CHECK(!tb->CanRedo());
+    // Backspaces coalesce; moving the caret starts a new step.
+    f.Key(Key::Backspace);
+    f.Key(Key::Backspace);
+    CHECK(tb->Text() == "hello wor");
+    f.Key(Key::Home);
+    f.Type("X");
+    f.Key(Key::Z, Ctrl());
+    CHECK(tb->Text() == "hello wor");
+    f.Key(Key::Z, Ctrl());
+    CHECK(tb->Text() == "hello world");
+    // A new edit clears the redo stack; selection replacement and paste are single steps.
+    f.Key(Key::A, Ctrl());
+    f.Type("new");
+    CHECK(tb->Text() == "new");
+    CHECK(!tb->CanRedo());
+    f.Key(Key::Z, Ctrl());
+    CHECK(tb->Text() == "hello world");
+    CHECK(tb->SelectedText() == "hello world");  // selection restored
+    f.platform.clipboard = "paste";
+    f.Key(Key::End);
+    f.Key(Key::V, Ctrl());
+    CHECK(tb->Text() == "hello worldpaste");
+    f.Key(Key::Z, Ctrl());
+    CHECK(tb->Text() == "hello world");
+    // SetText resets the history; undoLimit bounds it.
+    tb->SetText("fresh");
+    CHECK(!tb->CanUndo() && !tb->CanRedo());
+    tb->undoLimit = 3;
+    for (int i = 0; i < 10; ++i) {
+        f.Key(Key::End);
+        f.Type(" w");
+    }
+    int steps = 0;
+    while (tb->CanUndo() && steps < 50) {
+        tb->Undo();
+        ++steps;
+    }
+    CHECK(steps == 3);
+    // Read-only: no edits, no undo.
+    tb->readOnly = true;
+    std::string before = tb->Text();
+    f.Type("zzz");
+    f.Key(Key::Z, Ctrl());
+    CHECK(tb->Text() == before);
+}
+
+TEST(TextBox_MultilineCaret) {
+    Fixture f({600.0f, 400.0f});
+    auto* tb = f.root->Add<TextBox>();
+    tb->multiline = true;
+    tb->layout.width = 200;  // content width 180 = 23 chars of the fallback metrics
+    tb->visibleLines = 3;
+    f.Frame();
+    tb->Focus();
+    f.Type("first");
+    f.Key(Key::Enter);  // inserts a line break
+    f.Type("second line");
+    f.Key(Key::Enter);
+    f.Type("x");
+    CHECK(tb->Text() == "first\nsecond line\nx");
+    f.Frame();
+    CHECK(tb->LineCount() == 3);
+    CHECK(tb->LineOfCaret() == 2);
+    // Up keeps the column (goal x), clamped to shorter lines.
+    f.Key(Key::Up);
+    CHECK(tb->LineOfCaret() == 1);
+    CHECK(tb->Caret() == 6 + 1);  // "second line" starts at 6; column 1
+    f.Key(Key::End);
+    CHECK(tb->Caret() == 17);     // end of "second line"
+    f.Key(Key::Up);
+    CHECK(tb->Caret() == 5);      // end of "first" (shorter)
+    f.Key(Key::Down);
+    CHECK(tb->Caret() == 17);     // goal column remembered
+    f.Key(Key::Home);
+    CHECK(tb->Caret() == 6);
+    f.Key(Key::Down, Shift());
+    CHECK(tb->SelectedText() == "second line\n");
+    f.Key(Key::Up);  // collapses and moves
+    CHECK(!tb->HasSelection());
+    // Ctrl+Home / Ctrl+End: whole document; Enter does not submit, Ctrl+Enter does.
+    f.Key(Key::End, Ctrl());
+    CHECK(tb->Caret() == tb->Text().size());
+    int submitted = 0;
+    tb->onSubmit = [&](const std::string&) { ++submitted; };
+    f.Key(Key::Enter, Ctrl());
+    CHECK(submitted == 1);
+    f.Key(Key::Home, Ctrl());
+    CHECK(tb->Caret() == 0);
+
+    // Word wrapping: a long paragraph becomes several visual lines.
+    tb->SetText("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon");
+    f.Frame();
+    size_t lines = tb->LineCount();
+    CHECK(lines >= 5);
+    f.Key(Key::Home, Ctrl());
+    f.Key(Key::Down);
+    CHECK(tb->LineOfCaret() == 1);
+    f.Key(Key::End);
+    CHECK(tb->LineOfCaret() == 1);
+    f.Key(Key::PageDown);
+    CHECK(tb->LineOfCaret() == std::min<size_t>(lines - 1, 1 + 2));
+    // Vertical scrolling keeps the caret visible (3 rows visible).
+    f.Key(Key::End, Ctrl());
+    f.Settle(1.0f);
+    CHECK(tb->ScrollOffset().y > 1.0f);
+    // Mouse: clicking a row places the caret on that row; dragging selects across rows.
+    Rect area = tb->ContentRect();
+    float lh = tb->GetTheme().fontSize * 1.3f;
+    f.Key(Key::Home, Ctrl());
+    f.Settle(1.0f);
+    CHECK(tb->ScrollOffset().y < 0.5f);
+    f.Down({area.x + 1.0f, area.y + lh * 0.5f});
+    f.Move({area.x + 40.0f, area.y + lh * 1.5f});
+    f.Up({area.x + 40.0f, area.y + lh * 1.5f});
+    CHECK(tb->LineOfCaret() == 1);
+    CHECK(tb->HasSelection() && tb->SelectedText().size() > 5);
+    // Single-line mode leaves Up / Down unhandled (directional focus navigation).
+    tb->multiline = false;
+    f.Frame();
+    size_t caret = tb->Caret();
+    f.Key(Key::Up);
+    CHECK(tb->Caret() == caret);
+}
+
+TEST(TextBox_PasswordAndMaxLength) {
+    Fixture f;
+    auto* tb = f.root->Add<TextBox>();
+    tb->password = true;
+    f.Frame();
+    tb->Focus();
+    f.Type("s3cr\xC3\xA9t");  // 6 code points, one of them 2 bytes
+    CHECK(tb->Text() == "s3cr\xC3\xA9t");
+    // Copy / cut never expose the password; word jumps go to the ends.
+    f.platform.clipboard = "unchanged";
+    f.Key(Key::A, Ctrl());
+    f.Key(Key::C, Ctrl());
+    f.Key(Key::X, Ctrl());
+    CHECK(f.platform.clipboard == "unchanged");
+    CHECK(tb->Text() == "s3cr\xC3\xA9t");
+    f.Key(Key::End);
+    f.Key(Key::Left, Ctrl());
+    CHECK(tb->Caret() == 0);
+    // Caret moves by code point.
+    f.Key(Key::End);
+    f.Key(Key::Left);
+    CHECK(tb->Caret() == 6);  // before "t", after the 2-byte code point
+    // The mask is laid out per code point: a click after 2 mask glyphs lands at byte 2.
+    f.Frame();
+    Rect area = tb->ContentRect();
+    float charW = GetCharWidthForTests(tb);
+    f.Click({area.x + charW * 2.0f + 1.0f, area.Center().y});
+    CHECK(tb->Caret() == 2);
+    // maxLength counts code points and also limits paste.
+    tb->password = false;
+    tb->SetText("");
+    tb->maxLength = 4;
+    f.Type("ab\xC3\xA9" "cdef");
+    CHECK(tb->Text() == "ab\xC3\xA9" "c");
+    f.platform.clipboard = "zzz";
+    f.Key(Key::V, Ctrl());
+    CHECK(tb->Text() == "ab\xC3\xA9" "c");
+    f.Key(Key::A, Ctrl());
+    f.Key(Key::V, Ctrl());
+    CHECK(tb->Text() == "zzz");
+    // Single-line paste flattens line breaks.
+    tb->maxLength = 0;
+    f.platform.clipboard = "a\r\nb";
+    f.Key(Key::V, Ctrl());
+    CHECK(tb->Text() == "zzza b");
+}
+
+TEST(TextBox_ImeComposition) {
+    Fixture f;
+    auto* tb = f.root->Add<TextBox>("ab");
+    f.Frame();
+    tb->Focus();
+    tb->SetCaret(1);
+    Rect caret;
+    CHECK(f.ctx.TextInputCaret(caret));
+    CHECK(caret.x >= tb->ScreenBounds().x && caret.x <= tb->ScreenBounds().Right());
+    CompositionEvent e;
+    e.type = CompositionEvent::Type::Start;
+    f.ctx.OnComposition(e);
+    CHECK(tb->IsComposing());
+    e.type = CompositionEvent::Type::Update;
+    e.text = "\xE3\x81\x8B";  // U+304B
+    e.caret = e.text.size();
+    f.ctx.OnComposition(e);
+    CHECK(tb->CompositionText() == e.text);
+    CHECK(tb->Text() == "ab");  // not committed yet
+    f.Frame();
+    Rect during;
+    CHECK(f.ctx.TextInputCaret(during));
+    CHECK(during.x > caret.x);  // the caret follows the composition string
+    e.type = CompositionEvent::Type::End;
+    e.text.clear();
+    f.ctx.OnComposition(e);
+    f.ctx.OnTextInput(0x304B);  // the committed result arrives as text input
+    CHECK(!tb->IsComposing());
+    CHECK(tb->Text() == "a\xE3\x81\x8B" "b");
+    f.Key(Key::Z, Ctrl());
+    CHECK(tb->Text() == "ab");
+    // No text input focused: no IME caret.
+    tb->readOnly = true;
+    CHECK(!f.ctx.TextInputCaret(caret));
+    f.ctx.SetFocus(nullptr);
+    CHECK(!f.ctx.TextInputCaret(caret));
+}
+
 TEST(ScrollView_WheelClampAndClip) {
     Fixture f;
     auto* above = f.root->Add<Button>("above");

@@ -41,6 +41,15 @@ struct KeyEvent {
     KeyMods mods;
 };
 
+// IME composition (CJK input methods): the text being composed before it is committed.
+// The committed result arrives as ordinary text input (OnTextInput), not through this event.
+struct CompositionEvent {
+    enum class Type : u8 { Start, Update, End };
+    Type type = Type::Update;
+    std::string text;  // UTF-8 composition string (empty for Start / End)
+    size_t caret = 0;  // caret byte offset inside `text`
+};
+
 // Services the UI asks from the host platform (cursor, clipboard, ...).
 class IPlatformServices {
 public:

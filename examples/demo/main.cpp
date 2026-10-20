@@ -1,6 +1,8 @@
 // ideX showcase: widgets, raw DrawList drawing, effects and the animation engine.
 #include "Showcase.h"
 
+#include "ideX/platform/win32/Win32Fonts.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +27,7 @@ int main(int argc, char** argv) {
     if (!app.IsValid()) return 1;
 
     Context& ctx = app.Context();
+    win32::AddCjkFallbacks(Font::Default(), true, false, false);  // IME composition (Japanese) in the text boxes
     Widget* root = app.Root();
     root->layout.padding = EdgeInsets(20.0f, 16.0f, 20.0f, 20.0f);
     root->layout.gap = 14.0f;
