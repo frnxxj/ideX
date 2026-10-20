@@ -145,45 +145,73 @@ TEST(FontDefault) {
     Font::SetDefault(previous);
 }
 
-TEST(FontAtlasGlyphsAndReset) {
+TEST(FontAtlasGlyphsEvictionAndGrowth) {
     REQUIRE_FONT();
     FontSystem& fs = FontSystem::Get();
     fs.NewFrame();
     const Font::Impl& im = *font->GetImpl();
     u32 glyphA = font->FindGlyph('A').index;
-    const AtlasGlyph* a = fs.GetGlyph(im, glyphA, 16.0f, 0);
+    const u64 v0 = fs.Version();
+    const AtlasGlyph* a = fs.GetGlyph(im, glyphA, 17.25f, 0);
     REQUIRE(a != nullptr);
     CHECK(a->width > 0 && a->height > 0 && a->top > 0);
     CHECK(a->u1 > a->u0 && a->v1 > a->v0);
-    CHECK(fs.HasDirtyRegion());
-    CHECK(fs.GetGlyph(im, glyphA, 16.0f, 0) == a);         // cached
-    CHECK(fs.GetGlyph(im, glyphA, 16.05f, 0) == a);        // same quantized size
-    CHECK(fs.GetGlyph(im, glyphA, 16.0f, 2) != a);         // other subpixel bin
-    CHECK(fs.GetGlyph(im, font->FindGlyph(' ').index, 16.0f, 0) == nullptr);  // empty glyph
+    CHECK(fs.Version() > v0);
+    CHECK(fs.GetGlyph(im, glyphA, 17.25f, 0) == a);         // cached
+    CHECK(fs.GetGlyph(im, glyphA, 17.3f, 0) == a);          // same quantized size
+    CHECK(fs.GetGlyph(im, glyphA, 17.25f, 2) != a);         // other subpixel bin
+    CHECK(fs.GetGlyph(im, font->FindGlyph(' ').index, 17.25f, 0) == nullptr);  // empty glyph
     // Atlas texels hold coverage inside the glyph and keep a transparent gutter around it.
+    const int size = fs.AtlasSize();
     const u8* px = fs.Pixels();
-    int x0 = int(a->u0 * FontSystem::kAtlasSize + 0.5f), y0 = int(a->v0 * FontSystem::kAtlasSize + 0.5f);
+    int x0 = int(a->u0 * float(size) + 0.5f), y0 = int(a->v0 * float(size) + 0.5f);
     int sum = 0;
     for (int y = 0; y < a->height; ++y)
-        for (int x = 0; x < a->width; ++x) sum += px[(y0 + y) * FontSystem::kAtlasSize + x0 + x];
+        for (int x = 0; x < a->width; ++x) sum += px[(y0 + y) * size + x0 + x];
     CHECK(sum > 0);
-    for (int x = -1; x <= a->width; ++x) CHECK(px[(y0 - 1) * FontSystem::kAtlasSize + x0 + x] == 0);
+    for (int x = -1; x <= a->width; ++x) CHECK(px[(y0 - 1) * size + x0 + x] == 0);
+    // The rows of the new glyph are reported as changed since v0.
+    bool covered = false;
+    fs.ForEachDirtyBand(v0, [&](int y, int h) { covered |= y <= y0 && y0 + a->height <= y + h; });
+    CHECK(covered);
+    int bands = 0;
+    fs.ForEachDirtyBand(fs.Version(), [&](int, int) { ++bands; });
+    CHECK(bands == 0);
 
-    // Fill the atlas with huge glyphs until it overflows, then NewFrame() evicts everything.
-    u32 gen = fs.Generation();
-    int guard = 0;
-    for (u32 g = 1; !fs.Full() && guard < 5000; ++g, ++guard) fs.GetGlyph(im, g % 2000 + 1, 300.0f + float(g / 2000) * 8, 0);
-    CHECK(fs.Full());
-    CHECK(fs.GetGlyph(im, glyphA, 13.0f, 1) == nullptr);  // nothing new fits this frame
+    // Huge glyphs, never requested before.
+    u32 next = 1;
+    auto huge = [&] {
+        u32 n = next++;
+        return fs.GetGlyph(im, n % 2000 + 1, 200.0f + float(n / 2000) * 4.0f, 0);
+    };
+    // A frame that needs more than fits drops the glyphs that do not fit, but never evicts glyphs the
+    // frame already uses (no blinking); the atlas then grows at NewFrame(), up to kMaxAtlasSize.
+    for (int frame = 0; frame < 2; ++frame) {  // 2048 -> 4096, then 4096 stays
+        CHECK(fs.GetGlyph(im, glyphA, 17.25f, 0) == a);
+        const int before = fs.AtlasSize();
+        for (int guard = 0; !fs.Full() && guard < 20000; ++guard) huge();
+        CHECK(fs.Full());
+        CHECK(fs.GetGlyph(im, glyphA, 17.25f, 0) == a);  // used this frame: still there
+        fs.NewFrame();
+        CHECK(!fs.Full());
+        CHECK(fs.AtlasSize() == std::min(before * 2, FontSystem::kMaxAtlasSize));
+    }
+    CHECK(fs.AtlasSize() == FontSystem::kMaxAtlasSize);
+    CHECK(fs.GetGlyph(im, glyphA, 17.25f, 0) == a);  // survived growth with rescaled UVs
+    CHECK_NEAR(a->u0 * float(fs.AtlasSize()), float(x0), 1e-3f);  // same texel, rescaled UVs
+
+    // The atlas is full of glyphs from older frames: new glyphs evict the least recently used shelves
+    // instead of being dropped, and glyphs of the current frame stay valid.
     fs.NewFrame();
+    CHECK(fs.GetGlyph(im, glyphA, 17.25f, 0) == a);
+    const u32 gen = fs.Generation();
+    std::vector<const AtlasGlyph*> current;
+    for (int i = 0; i < 60; ++i) current.push_back(huge());
     CHECK(!fs.Full());
-    CHECK(fs.Generation() == gen + 1);
-    CHECK(fs.GlyphCount() == 0);
-    CHECK(fs.GetGlyph(im, glyphA, 16.0f, 0) != nullptr);
-    int x, y, w, h;
-    fs.TakeDirtyRegion(x, y, w, h);
-    CHECK(w == FontSystem::kAtlasSize && h == FontSystem::kAtlasSize);  // reset marks everything dirty
-    CHECK(!fs.HasDirtyRegion());
+    CHECK(fs.Generation() > gen);  // shelves were evicted
+    for (const AtlasGlyph* g : current) CHECK(g != nullptr);
+    CHECK(fs.GetGlyph(im, glyphA, 17.25f, 0) == a);
+    fs.NewFrame();
 }
 
 // Issue #2: UTF-8 paths with non-ASCII characters (fopen would use the ANSI code page on Windows).

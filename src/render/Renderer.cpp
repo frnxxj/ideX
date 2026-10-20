@@ -129,6 +129,7 @@ struct Renderer::Impl {
     u64 frame = 0;
     u32 rowsThisFrame = 0;
     bool wantsRedraw = false;
+    u64 atlasVersion = 0;  // FontSystem::Version() of the last atlas upload
 
     // Merged frame data.
     std::vector<DrawVertex> vertices;
@@ -178,22 +179,22 @@ struct Renderer::Impl {
     }
 
     void EnsureTextures() {
+        // The glyph atlas is shared by all renderers; each one uploads the bands changed since its last
+        // upload (and recreates its texture when the atlas grew), so every device sees every glyph.
         FontSystem& fs = FontSystem::Get();
-        if (!atlas) {
+        const int size = fs.AtlasSize();
+        if (!atlas || atlas->Width() != size) {
             TextureDesc d;
-            d.width = d.height = FontSystem::kAtlasSize;
+            d.width = d.height = size;
             d.format = TextureFormat::R8;
             d.dynamic = true;
-            atlas = backend.CreateTexture(d, fs.Pixels(), u32(FontSystem::kAtlasSize));
-            int x, y, w, h;
-            fs.TakeDirtyRegion(x, y, w, h);  // everything was just uploaded
-        } else if (fs.HasDirtyRegion()) {
-            int x, y, w, h;
-            fs.TakeDirtyRegion(x, y, w, h);
-            if (w > 0 && h > 0) {
-                const u8* src = fs.Pixels() + size_t(y) * FontSystem::kAtlasSize + size_t(x);
-                backend.UpdateTexture(atlas.get(), x, y, w, h, src, u32(FontSystem::kAtlasSize));
-            }
+            atlas = backend.CreateTexture(d, fs.Pixels(), u32(size));
+            atlasVersion = fs.Version();
+        } else if (atlasVersion != fs.Version()) {
+            fs.ForEachDirtyBand(atlasVersion, [&](int y, int h) {
+                backend.UpdateTexture(atlas.get(), 0, y, size, h, fs.Pixels() + size_t(y) * size_t(size), u32(size));
+            });
+            atlasVersion = fs.Version();
         }
         if (!lut) {
             TextureDesc d;
@@ -374,7 +375,8 @@ void Renderer::Render(std::span<const DrawList* const> lists, int targetWidth, i
 
     im.backend.Execute(frame);
 
-    // Evict the glyph atlas if it overflowed while recording this frame (re-rasterized next frame).
+    // Glyphs that did not fit into the atlas while recording this frame were dropped: ask for another
+    // frame (the atlas grows in NewFrame()) and start a new LRU frame for glyph eviction.
     im.wantsRedraw = FontSystem::Get().Full();
     FontSystem::Get().NewFrame();
 }

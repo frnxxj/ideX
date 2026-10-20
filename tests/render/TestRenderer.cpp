@@ -73,7 +73,8 @@ TEST(RendererMergesLists) {
     CHECK(backend.last.clear && backend.last.clearColor == Colors::Black);
     CHECK(backend.last.fontAtlas == renderer.FontAtlas() && backend.last.fontAtlas != nullptr);
     CHECK(backend.last.gradientLut == renderer.GradientLut() && backend.last.gradientLut != nullptr);
-    CHECK(renderer.FontAtlas()->Format() == TextureFormat::R8 && renderer.FontAtlas()->Width() == 2048);
+    CHECK(renderer.FontAtlas()->Format() == TextureFormat::R8 &&
+          renderer.FontAtlas()->Width() == FontSystem::Get().AtlasSize());
     CHECK(renderer.GradientLut()->Format() == TextureFormat::RGBA8 && renderer.GradientLut()->Height() == 256);
 
     REQUIRE(backend.prims.size() == 3 && backend.vertices.size() == 12 && backend.indices.size() == 18);
@@ -219,7 +220,52 @@ TEST(RendererUploadsAtlas) {
     for (size_t i = before; i < backend.updates.size(); ++i)
         if (backend.updates[i].texture == renderer.FontAtlas() && backend.updates[i].w > 0) atlasUpdated = true;
     CHECK(atlasUpdated);
-    CHECK(!FontSystem::Get().HasDirtyRegion());
     CHECK(!renderer.WantsRedraw());
     CHECK(backend.cmds.size() == 1 && backend.cmds[0].texture == nullptr);
+}
+
+// Issue #11: the glyph atlas is shared; every renderer (window / device) uploads what it has not seen.
+TEST(RendererAtlasUploadsPerRenderer) {
+    const FontPtr& font = TestFont();
+    if (!font) return;
+    MockBackend backendA, backendB;
+    Renderer a(backendA), b(backendB);
+    DrawList dl;
+    a.Render(dl, 10, 10, 1.0f);
+    b.Render(dl, 10, 10, 1.0f);  // both atlases created from the current pixels
+    REQUIRE(a.FontAtlas() && b.FontAtlas());
+
+    auto uploadedRows = [](const MockBackend& be, const Renderer& r, size_t from, int y0, int y1) {
+        for (size_t i = from; i < be.updates.size(); ++i) {
+            const MockBackend::Update& u = be.updates[i];
+            if (u.texture == r.FontAtlas() && u.y <= y0 && y1 <= u.y + u.h && u.x == 0 &&
+                u.w == FontSystem::Get().AtlasSize())
+                return true;
+        }
+        return false;
+    };
+    // New glyphs recorded once, rendered by A and then by B: both upload the rows.
+    dl.Text(font, 43.0f, {0, 0}, "Twice ŽŠ", Colors::White);
+    const AtlasGlyph* g = FontSystem::Get().GetGlyph(*font->GetImpl(), font->FindGlyph(0x17D).index, 43.0f, 0);
+    REQUIRE(g != nullptr);
+    const int size = FontSystem::Get().AtlasSize();
+    const int gy0 = int(g->v0 * float(size) + 0.5f), gy1 = gy0 + g->height;
+    size_t fromA = backendA.updates.size(), fromB = backendB.updates.size();
+    a.Render(dl, 10, 10, 1.0f);
+    CHECK(uploadedRows(backendA, a, fromA, gy0, gy1));
+    b.Render(dl, 10, 10, 1.0f);
+    CHECK(uploadedRows(backendB, b, fromB, gy0, gy1));
+    // Nothing new: no uploads.
+    fromA = backendA.updates.size();
+    fromB = backendB.updates.size();
+    a.Render(dl, 10, 10, 1.0f);
+    b.Render(dl, 10, 10, 1.0f);
+    for (size_t i = fromA; i < backendA.updates.size(); ++i) CHECK(backendA.updates[i].texture != a.FontAtlas());
+    for (size_t i = fromB; i < backendB.updates.size(); ++i) CHECK(backendB.updates[i].texture != b.FontAtlas());
+    // A renderer created later starts from the full atlas.
+    MockBackend backendC;
+    Renderer c(backendC);
+    c.Render(dl, 10, 10, 1.0f);
+    REQUIRE(c.FontAtlas() != nullptr);
+    CHECK(c.FontAtlas()->Width() == FontSystem::Get().AtlasSize());
 }

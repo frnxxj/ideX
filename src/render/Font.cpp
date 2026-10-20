@@ -363,8 +363,8 @@ FontSystem& FontSystem::Get() {
 
 FontSystem::FontSystem() {
     FT_Init_FreeType(&library_);
-    pixels_.assign(size_t(kAtlasSize) * kAtlasSize, 0);
-    Reset();
+    pixels_.assign(size_t(size_) * size_, 0);
+    bandVersion_.assign(size_t(size_ / kBandHeight), version_);
 }
 
 FontSystem::~FontSystem() {
@@ -378,67 +378,85 @@ float FontSystem::QuantizeSize(float sizePx) {
     return std::round(sizePx * 0.25f) * 4.0f;
 }
 
-void FontSystem::Reset() {
-    std::memset(pixels_.data(), 0, pixels_.size());
-    shelves_.clear();
-    nextShelfY_ = 1;
-    full_ = false;
-    glyphs_.clear();
-    emptyGlyphs_.clear();
-    ++generation_;
-    MarkDirty(0, 0, kAtlasSize, kAtlasSize);
-}
-
 void FontSystem::NewFrame() {
-    if (full_) Reset();
+    if (full_ && size_ < kMaxAtlasSize) Grow();
+    full_ = false;
+    ++frame_;
 }
 
-void FontSystem::MarkDirty(int x, int y, int w, int h) {
-    if (!HasDirtyRegion()) {
-        dirtyMinX_ = x;
-        dirtyMinY_ = y;
-        dirtyMaxX_ = x + w;
-        dirtyMaxY_ = y + h;
-        return;
+void FontSystem::Grow() {
+    const int oldSize = size_;
+    size_ = std::min(size_ * 2, kMaxAtlasSize);
+    std::vector<u8> pixels(size_t(size_) * size_, 0);
+    for (int y = 0; y < oldSize; ++y)
+        std::memcpy(&pixels[size_t(y) * size_], &pixels_[size_t(y) * oldSize], size_t(oldSize));
+    pixels_.swap(pixels);
+    // Shelves keep their place and can now extend to the new width; UVs shrink with the texture.
+    const float k = float(oldSize) / float(size_);
+    for (auto& [key, g] : glyphs_) {
+        g.u0 *= k;
+        g.v0 *= k;
+        g.u1 *= k;
+        g.v1 *= k;
     }
-    dirtyMinX_ = std::min(dirtyMinX_, x);
-    dirtyMinY_ = std::min(dirtyMinY_, y);
-    dirtyMaxX_ = std::max(dirtyMaxX_, x + w);
-    dirtyMaxY_ = std::max(dirtyMaxY_, y + h);
+    ++version_;
+    bandVersion_.assign(size_t(size_ / kBandHeight), version_);
+    ++generation_;
 }
 
-void FontSystem::TakeDirtyRegion(int& x, int& y, int& w, int& h) {
-    x = dirtyMinX_;
-    y = dirtyMinY_;
-    w = dirtyMaxX_ - dirtyMinX_;
-    h = dirtyMaxY_ - dirtyMinY_;
-    dirtyMinX_ = dirtyMinY_ = dirtyMaxX_ = dirtyMaxY_ = 0;
+void FontSystem::MarkDirty(int y, int h) {
+    ++version_;
+    const int b0 = y / kBandHeight, b1 = std::min((y + h - 1) / kBandHeight, size_ / kBandHeight - 1);
+    for (int b = b0; b <= b1; ++b) bandVersion_[size_t(b)] = version_;
 }
 
-bool FontSystem::Allocate(int w, int h, int& outX, int& outY) {
+bool FontSystem::Allocate(int w, int h, int& outX, int& outY, u32& outShelf) {
     // Each allocation keeps a 1 px empty gutter on its right and bottom; the atlas has a 1 px
     // empty border on top / left, so every glyph is surrounded by transparent texels.
     const int pw = w + 1, ph = h + 1;
     Shelf* best = nullptr;
     for (Shelf& s : shelves_) {
-        if (s.height < ph || s.x + pw > kAtlasSize) continue;
+        if (s.height < ph || s.x + pw > size_) continue;
         if (!best || s.height < best->height) best = &s;
     }
     // Avoid wasting a tall shelf on a small glyph while there is still room for a new one.
     int newHeight = (ph + 3) & ~3;
-    bool canOpen = nextShelfY_ + newHeight <= kAtlasSize;
+    bool canOpen = nextShelfY_ + newHeight <= size_;
     if (!best || (canOpen && best->height > ph + ph / 2 + 4)) {
-        if (!canOpen) {
-            if (!best) return false;
-        } else {
+        if (canOpen) {
             shelves_.push_back({nextShelfY_, newHeight, 1});
             nextShelfY_ += newHeight;
             best = &shelves_.back();
+        } else if (!best) {
+            if (pw > size_ - 1 || !EvictShelf(ph)) return false;
+            return Allocate(w, h, outX, outY, outShelf);
         }
     }
     outX = best->x;
     outY = best->y;
+    outShelf = u32(best - shelves_.data());
     best->x += pw;
+    best->lastUsed = frame_;
+    return true;
+}
+
+// Clears the least recently used shelf that is at least `height` tall and not used by the current frame.
+bool FontSystem::EvictShelf(int height) {
+    Shelf* victim = nullptr;
+    for (Shelf& s : shelves_) {
+        if (s.height < height || s.lastUsed >= frame_) continue;
+        if (!victim || s.lastUsed < victim->lastUsed ||
+            (s.lastUsed == victim->lastUsed && s.height < victim->height))
+            victim = &s;
+    }
+    if (!victim) return false;
+    for (u64 key : victim->keys) glyphs_.erase(key);
+    victim->keys.clear();
+    victim->x = 1;
+    for (int row = 0; row < victim->height; ++row)
+        std::memset(&pixels_[size_t(victim->y + row) * size_], 0, size_t(size_));
+    MarkDirty(victim->y, victim->height);
+    ++generation_;
     return true;
 }
 
@@ -448,8 +466,11 @@ const AtlasGlyph* FontSystem::GetGlyph(const Font::Impl& font, u32 glyphIndex, f
     subpixel = Clamp(subpixel, 0, kSubpixelBins - 1);
     u64 key = GlyphKey(font.id, glyphIndex, sizeQ, subpixel);
     auto it = glyphs_.find(key);
-    if (it != glyphs_.end()) return &it->second;
-    if (emptyGlyphs_.count(key) || full_) return nullptr;
+    if (it != glyphs_.end()) {
+        shelves_[it->second.shelf].lastUsed = frame_;
+        return &it->second;
+    }
+    if (emptyGlyphs_.count(key)) return nullptr;
 
     FT_Face face = font.face;
     if (font.lastSizePx != q) {
@@ -463,23 +484,26 @@ const AtlasGlyph* FontSystem::GetGlyph(const Font::Impl& font, u32 glyphIndex, f
     FT_Set_Transform(face, nullptr, nullptr);
     const FT_Bitmap& bmp = face->glyph->bitmap;
     int w = int(bmp.width), h = int(bmp.rows);
-    if (err || w == 0 || h == 0 || bmp.pixel_mode != FT_PIXEL_MODE_GRAY || w > kAtlasSize - 2 || h > kAtlasSize - 2) {
+    if (err || w == 0 || h == 0 || bmp.pixel_mode != FT_PIXEL_MODE_GRAY || w > kMaxAtlasSize - 2 ||
+        h > kMaxAtlasSize - 2) {
         emptyGlyphs_.emplace(key, true);
         return nullptr;
     }
     int x = 0, y = 0;
-    if (!Allocate(w, h, x, y)) {
-        full_ = true;  // evicted at the next NewFrame()
+    u32 shelf = 0;
+    if (!Allocate(w, h, x, y, shelf)) {
+        full_ = true;  // dropped from this frame; the atlas grows at the next NewFrame()
         return nullptr;
     }
     for (int row = 0; row < h; ++row) {
         const u8* src = bmp.buffer + ptrdiff_t(row) * bmp.pitch;
-        std::memcpy(&pixels_[size_t(y + row) * kAtlasSize + size_t(x)], src, size_t(w));
+        std::memcpy(&pixels_[size_t(y + row) * size_ + size_t(x)], src, size_t(w));
     }
-    MarkDirty(x, y, w, h);
+    MarkDirty(y, h);
+    shelves_[shelf].keys.push_back(key);
 
     AtlasGlyph g;
-    const float inv = 1.0f / float(kAtlasSize);
+    const float inv = 1.0f / float(size_);
     g.u0 = float(x) * inv;
     g.v0 = float(y) * inv;
     g.u1 = float(x + w) * inv;
@@ -488,6 +512,7 @@ const AtlasGlyph* FontSystem::GetGlyph(const Font::Impl& font, u32 glyphIndex, f
     g.top = face->glyph->bitmap_top;
     g.width = w;
     g.height = h;
+    g.shelf = shelf;
     return &glyphs_.emplace(key, g).first->second;
 }
 
