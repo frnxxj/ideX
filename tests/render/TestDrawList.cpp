@@ -322,3 +322,67 @@ TEST(DrawListText) {
     CHECK(VerticesFinite(dl));
     CHECK(dl.Vertices().size() == 16 * 4);
 }
+
+// Issue #7: a cached TextLayout draws exactly like the immediate Text() call and is only rebuilt when
+// one of its inputs changes.
+TEST(DrawListTextLayoutMatchesImmediate) {
+    const FontPtr& font = TestFont();
+    if (!font) return;
+    const std::string_view text = "Cached layout, wrapped\nand multi-line text Ж";
+    const Rect box(5.0f, 7.0f, 120.0f, 200.0f);
+    TextOptions o;
+    o.wrap = true;
+    o.align = TextAlign::Center;
+
+    DrawList a, b;
+    a.Reset(1.25f);
+    b.Reset(1.25f);
+    a.Text(font, 15.0f, box, text, Colors::White, o);
+    TextLayout layout;
+    CHECK(layout.Update(font, 15.0f, text, box.w));
+    CHECK(!layout.Update(font, 15.0f, text, box.w));  // unchanged inputs: nothing to do
+    b.Text(layout, box, Colors::White, o);
+    REQUIRE(a.Vertices().size() == b.Vertices().size());
+    REQUIRE(!a.Vertices().empty());
+    for (size_t i = 0; i < a.Vertices().size(); ++i) {
+        CHECK_NEAR(a.Vertices()[i].pos.x, b.Vertices()[i].pos.x, 1e-4f);
+        CHECK_NEAR(a.Vertices()[i].pos.y, b.Vertices()[i].pos.y, 1e-4f);
+    }
+
+    // Lines and extent agree with Font::BreakLines / Measure; glyphs belong to their line's byte range.
+    std::vector<TextLine> lines;
+    font->BreakLines(text, 15.0f, box.w, lines);
+    REQUIRE(layout.Lines().size() == lines.size());
+    CHECK(lines.size() >= 3);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const TextLine& l = layout.Lines()[i];
+        CHECK(l.begin == lines[i].begin && l.end == lines[i].end);
+        CHECK_NEAR(l.width, lines[i].width, 1e-4f);
+        for (u32 g = l.glyphBegin; g < l.glyphEnd; ++g) {
+            const PositionedGlyph& pg = layout.Glyphs()[g];
+            CHECK(pg.cluster >= l.begin && pg.cluster < l.end);
+            CHECK(pg.x >= -1e-3f && pg.x <= l.width + 1e-3f);
+        }
+    }
+    Vec2 measured = font->Measure(text, 15.0f, box.w);
+    CHECK_NEAR(layout.Extent().x, measured.x, 1e-4f);
+    CHECK_NEAR(layout.Extent().y, measured.y, 1e-4f);
+
+    CHECK(layout.Update(font, 16.0f, text, box.w));  // size changed
+    CHECK(layout.Update(font, 16.0f, "other", box.w));
+    CHECK(layout.Update(font, 16.0f, "other", 0.0f));
+    CHECK(layout.Lines().size() == 1);
+    CHECK_NEAR(layout.Extent().x, font->MeasureWidth("other", 16.0f), 1e-4f);
+
+    // Ellipsis from a layout cuts like the immediate path.
+    a.Reset();
+    b.Reset();
+    const std::string_view longText = "Some long text that will not fit";
+    o = {};
+    o.ellipsis = true;
+    a.Text(font, 14.0f, Rect(0, 0, 90, 20), longText, Colors::White, o);
+    layout.Set(font, 14.0f, longText);
+    b.Text(layout, Rect(0, 0, 90, 20), Colors::White, o);
+    CHECK(a.Vertices().size() == b.Vertices().size());
+    CHECK(a.Vertices().size() < 4 * 26);
+}

@@ -35,6 +35,7 @@ public:
 private:
     Animated<Color> color_{Colors::Transparent};
     bool colorInit_ = false;
+    TextLayout layout_;  // measured once, reused for drawing until text / font / size / wrap width change
 };
 
 } // namespace ideX::ui

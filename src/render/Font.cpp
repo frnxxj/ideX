@@ -159,16 +159,33 @@ float Font::MeasureWidth(std::string_view text, float size) const {
     return width;
 }
 
-Vec2 Font::Measure(std::string_view text, float size, float maxWidth) const {
-    std::vector<TextLine> lines;
-    BreakLines(text, size, maxWidth, lines);
-    float w = 0.0f;
-    for (const TextLine& l : lines) w = std::max(w, l.width);
-    return {w, float(lines.size()) * LineHeight(size)};
+namespace {
+
+// One code point of a paragraph laid out on a single line (logical order).
+struct LaidChar {
+    u32 begin, end;  // byte range in the paragraph
+    u32 cp;
+    const Font* font;  // nullptr: nothing to draw (control characters, tab)
+    u32 glyph;
+    float x, advance;
+};
+
+struct BreakScratch {
+    std::vector<LaidChar> chars;
+    std::vector<TextLine> lines;  // Font::Measure
+};
+BreakScratch& GetBreakScratch() {
+    static thread_local BreakScratch s;
+    return s;
 }
 
-void Font::BreakLines(std::string_view text, float size, float maxWidth, std::vector<TextLine>& out) const {
+// Lines of `text` ('\n' breaks, `maxWidth` > 0 wraps greedily at runs of spaces; a word longer than the
+// line is split between code points). Appends positioned glyphs of every line to `glyphs` when non-null.
+void BreakText(const Font& font, std::string_view text, float size, float maxWidth, std::vector<TextLine>& out,
+               std::vector<PositionedGlyph>* glyphs) {
     out.clear();
+    if (glyphs) glyphs->clear();
+    std::vector<LaidChar>& chars = GetBreakScratch().chars;
     size_t pos = 0;
     for (;;) {
         size_t nl = text.find('\n', pos);
@@ -177,11 +194,29 @@ void Font::BreakLines(std::string_view text, float size, float maxWidth, std::ve
         if (contentEnd > pos && text[contentEnd - 1] == '\r') --contentEnd;
         std::string_view para = text.substr(pos, contentEnd - pos);
 
+        chars.clear();
+        LayoutLine(font, para, size, [&](size_t b, size_t e, u32 cp, const Font::GlyphRef& g, float x, float adv) {
+            chars.push_back({u32(b), u32(e), cp, g.font, g.index, x, adv});
+        });
+        // Emits the line with paragraph byte range [b, e) that starts at pen position x0.
+        size_t lineChar = 0;
+        auto emit = [&](size_t b, size_t e, float w, float x0) {
+            TextLine line{pos + b, pos + e, std::max(0.0f, w)};
+            if (glyphs) {
+                line.glyphBegin = u32(glyphs->size());
+                while (lineChar < chars.size() && chars[lineChar].begin < b) ++lineChar;
+                for (; lineChar < chars.size() && chars[lineChar].begin < e; ++lineChar) {
+                    const LaidChar& c = chars[lineChar];
+                    if (c.font) glyphs->push_back({c.font, c.glyph, c.x - x0, 0.0f, c.advance, u32(pos + c.begin)});
+                }
+                line.glyphEnd = u32(glyphs->size());
+            }
+            out.push_back(line);
+        };
+
         if (maxWidth <= 0.0f) {
-            out.push_back({pos, contentEnd, MeasureWidth(para, size)});
+            emit(0, para.size(), chars.empty() ? 0.0f : chars.back().x + chars.back().advance, 0.0f);
         } else {
-            // Greedy word wrap. Break opportunities are runs of spaces; a word longer than
-            // the line is split between code points.
             constexpr size_t npos = std::string_view::npos;
             size_t lineBegin = 0;
             float lineX0 = 0.0f;
@@ -189,10 +224,10 @@ void Font::BreakLines(std::string_view text, float size, float maxWidth, std::ve
             float breakWidth = 0.0f, breakNextX = 0.0f;
             float contentRight = 0.0f;  // right edge of the last non-space glyph on the current line
             bool prevSpace = false;
-            auto emit = [&](size_t b, size_t e, float w) { out.push_back({pos + b, pos + e, std::max(0.0f, w)}); };
-
-            LayoutLine(*this, para, size, [&](size_t b, size_t e, u32 cp, const GlyphRef&, float x, float adv) {
-                bool isSpace = cp == ' ' || cp == '\t' || cp == 0x3000;
+            for (const LaidChar& c : chars) {
+                const size_t b = c.begin, e = c.end;
+                const float x = c.x, adv = c.advance;
+                bool isSpace = c.cp == ' ' || c.cp == '\t' || c.cp == 0x3000;
                 if (isSpace) {
                     if (!prevSpace) {
                         breakEnd = b;
@@ -201,35 +236,59 @@ void Font::BreakLines(std::string_view text, float size, float maxWidth, std::ve
                     breakNext = e;
                     breakNextX = x + adv;
                     prevSpace = true;
-                    return;  // trailing spaces never overflow
+                    continue;  // trailing spaces never overflow
                 }
                 prevSpace = false;
                 if (x + adv - lineX0 > maxWidth && b > lineBegin) {
                     if (breakEnd != npos && breakEnd > lineBegin) {
-                        emit(lineBegin, breakEnd, breakWidth);
+                        emit(lineBegin, breakEnd, breakWidth, lineX0);
                         lineBegin = breakNext;
                         lineX0 = breakNextX;
                     } else {
-                        emit(lineBegin, b, x - lineX0);
+                        emit(lineBegin, b, x - lineX0, lineX0);
                         lineBegin = b;
                         lineX0 = x;
                     }
                     breakEnd = breakNext = npos;
                     // The word that moved down may still be too long for a whole line.
                     if (x + adv - lineX0 > maxWidth && b > lineBegin) {
-                        emit(lineBegin, b, x - lineX0);
+                        emit(lineBegin, b, x - lineX0, lineX0);
                         lineBegin = b;
                         lineX0 = x;
                     }
                 }
                 contentRight = x + adv;
-            });
-            emit(lineBegin, para.size(), contentRight - lineX0);
+            }
+            emit(lineBegin, para.size(), contentRight - lineX0, lineX0);
         }
 
         if (nl == std::string_view::npos) break;
         pos = nl + 1;
     }
+}
+
+} // namespace
+
+float LayoutRun(const Font& font, std::string_view text, float size, std::vector<PositionedGlyph>& out) {
+    out.clear();
+    float width = 0.0f;
+    LayoutLine(font, text, size, [&](size_t b, size_t, u32, const Font::GlyphRef& g, float x, float adv) {
+        if (g.font) out.push_back({g.font, g.index, x, 0.0f, adv, u32(b)});
+        width = x + adv;
+    });
+    return width;
+}
+
+Vec2 Font::Measure(std::string_view text, float size, float maxWidth) const {
+    std::vector<TextLine>& lines = GetBreakScratch().lines;
+    BreakText(*this, text, size, maxWidth, lines, nullptr);
+    float w = 0.0f;
+    for (const TextLine& l : lines) w = std::max(w, l.width);
+    return {w, float(lines.size()) * LineHeight(size)};
+}
+
+void Font::BreakLines(std::string_view text, float size, float maxWidth, std::vector<TextLine>& out) const {
+    BreakText(*this, text, size, maxWidth, out, nullptr);
 }
 
 float Font::CaretOffset(std::string_view text, float size, size_t index) const {
@@ -247,6 +306,43 @@ size_t Font::HitTest(std::string_view text, float size, float x) const {
         if (result == std::string_view::npos && x < gx + adv * 0.5f) result = b;
     });
     return result == std::string_view::npos ? text.size() : result;
+}
+
+// ===========================================================================
+// TextLayout
+// ===========================================================================
+void TextLayout::Set(const FontPtr& font, float size, std::string_view text, float maxWidth) {
+    font_ = font;
+    size_ = size;
+    maxWidth_ = maxWidth;
+    text_.assign(text.data(), text.size());
+    lines_.clear();
+    glyphs_.clear();
+    if (!font || !(size > 0.0f)) {
+        lineHeight_ = 0.0f;
+        extent_ = {};
+        return;
+    }
+    lineHeight_ = font->LineHeight(size);
+    BreakText(*font, text_, size, maxWidth, lines_, &glyphs_);
+    float w = 0.0f;
+    for (const TextLine& l : lines_) w = std::max(w, l.width);
+    extent_ = {w, float(lines_.size()) * lineHeight_};
+}
+
+bool TextLayout::Update(const FontPtr& font, float size, std::string_view text, float maxWidth) {
+    if (Matches(font, size, text, maxWidth)) return false;
+    Set(font, size, text, maxWidth);
+    return true;
+}
+
+void TextLayout::Clear() {
+    font_.reset();
+    size_ = maxWidth_ = lineHeight_ = 0.0f;
+    text_.clear();
+    extent_ = {};
+    lines_.clear();
+    glyphs_.clear();
 }
 
 // ===========================================================================

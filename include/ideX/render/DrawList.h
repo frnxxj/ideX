@@ -118,6 +118,10 @@ public:
     // Text laid out inside a box (alignment, wrapping, ellipsis).
     void Text(const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& p,
               const TextOptions& options);
+    // Pre-built layout (kept by the caller, see TextLayout): only the glyphs are emitted, nothing is
+    // measured or broken again. `options.wrap` is ignored: the layout's wrap width decides the lines.
+    void Text(const TextLayout& layout, Vec2 topLeft, const Paint& p);
+    void Text(const TextLayout& layout, const Rect& box, const Paint& p, const TextOptions& options = {});
 
     // --- Vector images ---------------------------------------------------------
     // Draws an SVG into `dst` (fit, alignment, tint, opacity in `options`). Tessellated meshes are
@@ -160,7 +164,8 @@ private:
     void CommitDraw(u32 indexStart, ITexture* texture, bool textured);
     void TextLines(const FontPtr& font, float size, const Rect& box, std::string_view text, const Paint& p,
                    const TextOptions& options, bool boxed);
-    void GlyphRun(const Font& font, float size, Vec2 pen, std::string_view text, u32& prim, const Paint& p,
+    void DrawLayout(const TextLayout& layout, const Rect& box, const Paint& p, const TextOptions& options, bool boxed);
+    void GlyphRun(float size, Vec2 pen, std::span<const PositionedGlyph> run, u32& prim, const Paint& p,
                   const Rect& paintBounds);
 
     float pixelScale_ = 1.0f;

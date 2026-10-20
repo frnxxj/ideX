@@ -17,7 +17,8 @@ struct Scratch {
     std::vector<Path::Contour> contours;
     std::vector<TessContour> tessContours;
     std::vector<Vec2> points;
-    std::vector<TextLine> lines;
+    TextLayout layout;  // DrawList::Text(font, ...)
+    std::vector<PositionedGlyph> ellipsis;
 };
 Scratch& GetScratch() {
     static thread_local Scratch s;
@@ -688,30 +689,53 @@ void DrawList::Text(const FontPtr& font, float size, const Rect& box, std::strin
     TextLines(font, size, box, text, p, options, true);
 }
 
+void DrawList::Text(const TextLayout& layout, Vec2 topLeft, const Paint& p) {
+    DrawLayout(layout, Rect(topLeft, Vec2(0.0f)), p, TextOptions{}, false);
+}
+
+void DrawList::Text(const TextLayout& layout, const Rect& box, const Paint& p, const TextOptions& options) {
+    DrawLayout(layout, box, p, options, true);
+}
+
 void DrawList::TextLines(const FontPtr& fontIn, float size, const Rect& box, std::string_view text, const Paint& p,
                          const TextOptions& options, bool boxed) {
     const FontPtr& fontPtr = fontIn ? fontIn : Font::Default();
     if (!fontPtr || text.empty() || !(size > 0.0f) || AaWidth() <= 0.0f || p.IsFullyTransparent() ||
         Opacity() <= 0.0f)
         return;
-    const Font& font = *fontPtr;
-    std::vector<TextLine>& lines = GetScratch().lines;
+    TextLayout& layout = GetScratch().layout;
     bool wrap = boxed && options.wrap && box.w > 0.0f;
-    font.BreakLines(text, size, wrap ? box.w : 0.0f, lines);
-    if (lines.empty()) return;
+    layout.Set(fontPtr, size, text, wrap ? box.w : 0.0f);
+    DrawLayout(layout, box, p, options, boxed);
+    layout.Clear();  // keeps the buffers, releases the font
+}
+
+void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint& p, const TextOptions& options,
+                          bool boxed) {
+    const Font* fontRaw = layout.GetFont().get();
+    const float size = layout.FontSize();
+    const std::vector<TextLine>& lines = layout.Lines();
+    if (!fontRaw || layout.Text().empty() || lines.empty() || !(size > 0.0f) || AaWidth() <= 0.0f ||
+        p.IsFullyTransparent() || Opacity() <= 0.0f)
+        return;
+    const Font& font = *fontRaw;
+    const std::string_view text = layout.Text();
+    const std::vector<PositionedGlyph>& glyphs = layout.Glyphs();
 
     FontMetrics m = font.GetMetrics(size);
     float lh = m.lineHeight;
     float halfLeading = (lh - m.ascent - m.descent) * 0.5f;
+    const bool wrapped = layout.MaxWidth() > 0.0f;
 
     // Ellipsis: cut overflowing lines (no wrap) or the last line that fits in the box (wrap).
-    size_t ellipsisFrom = lines.size();  // lines at or after this index get "..." when they overflow
+    size_t lineCount = lines.size();
+    size_t ellipsisFrom = lineCount;  // lines at or after this index get "..." when they overflow
     bool forceLastEllipsis = false;
     if (boxed && options.ellipsis) {
-        if (wrap) {
+        if (wrapped) {
             size_t maxLines = size_t(std::max(1.0f, std::floor(box.h / lh + 0.01f)));
-            if (lines.size() > maxLines) {
-                lines.resize(maxLines);
+            if (lineCount > maxLines) {
+                lineCount = maxLines;
                 forceLastEllipsis = true;
                 ellipsisFrom = maxLines - 1;
             }
@@ -719,11 +743,15 @@ void DrawList::TextLines(const FontPtr& fontIn, float size, const Rect& box, std
             ellipsisFrom = 0;
         }
     }
-    const bool hasEllipsisGlyph = font.FindGlyph(0x2026).index != 0;
-    const std::string_view ellipsis = hasEllipsisGlyph ? std::string_view("\xE2\x80\xA6") : std::string_view("...");
-    const float ellipsisW = (boxed && options.ellipsis) ? font.MeasureWidth(ellipsis, size) : 0.0f;
+    std::vector<PositionedGlyph>& ellipsis = GetScratch().ellipsis;
+    float ellipsisW = 0.0f;
+    if (boxed && options.ellipsis) {
+        const bool hasEllipsisGlyph = font.FindGlyph(0x2026).index != 0;
+        ellipsisW = LayoutRun(font, hasEllipsisGlyph ? std::string_view("\xE2\x80\xA6") : std::string_view("..."), size,
+                              ellipsis);
+    }
 
-    float blockH = float(lines.size()) * lh;
+    float blockH = float(lineCount) * lh;
     float y = box.y;
     if (boxed) {
         if (options.valign == TextVAlign::Center) y += (box.h - blockH) * 0.5f;
@@ -732,33 +760,30 @@ void DrawList::TextLines(const FontPtr& fontIn, float size, const Rect& box, std
     Rect paintBounds = box;
     if (!boxed) {
         float w = 0.0f;
-        for (const TextLine& l : lines) w = std::max(w, l.width);
+        for (size_t i = 0; i < lineCount; ++i) w = std::max(w, lines[i].width);
         paintBounds = Rect(box.Pos(), Vec2(w, blockH));
     }
 
     u32 prim = ~0u;
-    for (size_t i = 0; i < lines.size(); ++i, y += lh) {
+    for (size_t i = 0; i < lineCount; ++i, y += lh) {
         const TextLine& line = lines[i];
-        std::string_view s = text.substr(line.begin, line.end - line.begin);
+        std::span<const PositionedGlyph> run(glyphs.data() + line.glyphBegin, line.glyphEnd - line.glyphBegin);
         float width = line.width;
         bool cut = false;
-        if (i >= ellipsisFrom && (width > box.w || (forceLastEllipsis && i + 1 == lines.size()))) {
-            // Longest prefix that leaves room for the ellipsis.
+        if (i >= ellipsisFrom && (width > box.w || (forceLastEllipsis && i + 1 == lineCount))) {
+            // Longest prefix that leaves room for the ellipsis; spaces before the ellipsis are dropped.
             size_t keep = 0;
             float keepW = 0.0f;
-            bool stop = false;
-            LayoutLine(font, s, size, [&](size_t, size_t e, u32 cp, const Font::GlyphRef&, float x, float adv) {
-                if (stop) return;
-                if (x + adv + ellipsisW > box.w) {
-                    stop = true;
-                    return;
+            for (size_t k = 0; k < run.size(); ++k) {
+                const PositionedGlyph& g = run[k];
+                if (g.x + g.advance + ellipsisW > box.w) break;
+                char c = g.cluster < text.size() ? text[g.cluster] : '\0';
+                if (c != ' ' && c != '\t') {
+                    keep = k + 1;
+                    keepW = g.x + g.advance;
                 }
-                if (cp != ' ' && cp != '\t') {  // trailing spaces before the ellipsis are dropped
-                    keep = e;
-                    keepW = x + adv;
-                }
-            });
-            s = s.substr(0, keep);
+            }
+            run = run.first(keep);
             width = keepW + ellipsisW;
             cut = true;
         }
@@ -769,13 +794,14 @@ void DrawList::TextLines(const FontPtr& fontIn, float size, const Rect& box, std
         }
         if (CulledDevice(Rect(x, y, std::max(width, 1.0f), lh))) continue;
         Vec2 pen(x, y + halfLeading + m.ascent);
-        GlyphRun(font, size, pen, s, prim, p, paintBounds);
-        if (cut) GlyphRun(font, size, pen + Vec2(width - ellipsisW, 0.0f), ellipsis, prim, p, paintBounds);
+        GlyphRun(size, pen, run, prim, p, paintBounds);
+        if (cut) GlyphRun(size, pen + Vec2(width - ellipsisW, 0.0f), ellipsis, prim, p, paintBounds);
     }
 }
 
-void DrawList::GlyphRun(const Font& font, float size, Vec2 pen, std::string_view text, u32& prim, const Paint& p,
+void DrawList::GlyphRun(float size, Vec2 pen, std::span<const PositionedGlyph> run, u32& prim, const Paint& p,
                         const Rect& paintBounds) {
+    if (run.empty()) return;
     const Transform2D& t = transformStack_.back();
     const bool snap = t.IsTranslationOnly();
     const float scale = snap ? 1.0f : t.AverageScale();
@@ -789,12 +815,12 @@ void DrawList::GlyphRun(const Font& font, float size, Vec2 pen, std::string_view
     Vec2 baseDev = t.Apply(pen) * pixelScale_;
     baseDev.y = std::round(baseDev.y);
 
-    LayoutLine(font, text, size, [&](size_t, size_t, u32, const Font::GlyphRef& g, float x, float) {
-        if (!g.font) return;
+    for (const PositionedGlyph& g : run) {
+        if (!g.font) continue;
         int sub = 0;
-        float gx = 0.0f;
+        float gx = 0.0f, gy = 0.0f;
         if (snap) {
-            gx = baseDev.x + x * pixelScale_;
+            gx = baseDev.x + g.x * pixelScale_;
             float fx = std::floor(gx);
             sub = int((gx - fx) * float(FontSystem::kSubpixelBins) + 0.5f);
             if (sub >= FontSystem::kSubpixelBins) {
@@ -802,9 +828,10 @@ void DrawList::GlyphRun(const Font& font, float size, Vec2 pen, std::string_view
                 sub = 0;
             }
             gx = fx;
+            gy = baseDev.y + std::round(g.y * pixelScale_);
         }
         const AtlasGlyph* ag = fs.GetGlyph(*g.font->GetImpl(), g.index, devSize, sub);
-        if (!ag) return;
+        if (!ag) continue;
         if (prim == ~0u) {
             GpuPrim& gp = NewPrim(PrimType::Glyph, 0, prim);
             Set4(gp.shape, 0.0f, 0.0f, paintBounds.w * 0.5f, paintBounds.h * 0.5f);
@@ -814,7 +841,7 @@ void DrawList::GlyphRun(const Font& font, float size, Vec2 pen, std::string_view
         u32 base = u32(vertices_.size());
         if (snap) {
             // Device-pixel aligned quad, texels map 1:1.
-            float x0 = gx + float(ag->left), y0 = baseDev.y - float(ag->top);
+            float x0 = gx + float(ag->left), y0 = gy - float(ag->top);
             float x1 = x0 + float(ag->width), y1 = y0 + float(ag->height);
             const Vec2 dev[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
             Vec2 offset(t.tx, t.ty);
@@ -826,12 +853,12 @@ void DrawList::GlyphRun(const Font& font, float size, Vec2 pen, std::string_view
         } else {
             // Transformed text: bitmap pixels scaled back to user units.
             float f = size / q;
-            float x0 = pen.x + x + float(ag->left) * f, y0 = pen.y - float(ag->top) * f;
+            float x0 = pen.x + g.x + float(ag->left) * f, y0 = pen.y + g.y - float(ag->top) * f;
             float x1 = x0 + float(ag->width) * f, y1 = y0 + float(ag->height) * f;
             const Vec2 corners[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
             PushQuad(prim, corners, Vec2(), uvs, colors);
         }
-    });
+    }
     CommitDraw(start, nullptr, true);
 }
 

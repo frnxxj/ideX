@@ -8,3 +8,11 @@ if(MSVC)
     target_compile_options(ideX_render_tests PRIVATE /W4 /permissive- /utf-8 /wd4100 /wd4201)
 endif()
 add_test(NAME ideX_render_tests COMMAND ideX_render_tests)
+
+# Text layout benchmark (not part of the unit tests' pass / fail; ctest runs a short smoke pass).
+add_executable(ideX_text_bench bench/TextBench.cpp)
+target_link_libraries(ideX_text_bench PRIVATE ideX)
+if(MSVC)
+    target_compile_options(ideX_text_bench PRIVATE /W4 /permissive- /utf-8)
+endif()
+add_test(NAME ideX_text_bench_smoke COMMAND ideX_text_bench --labels 200 --frames 3)
