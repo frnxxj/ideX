@@ -130,22 +130,135 @@ DXGI_FORMAT ReadableFormatOf(DXGI_FORMAT f) {
     }
 }
 
+bool IsDeviceLostHr(HRESULT hr) { return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET; }
+
 // --- Textures -----------------------------------------------------------------------
+class Texture;
+
+// Shared by a Backend and the textures it made, so textures can outlive the backend and are restored
+// on its new device after a device loss.
+struct DeviceLink {
+    ID3D11Device* device = nullptr;  // the backend's (it holds the reference); null while invalidated or destroyed
+    ID3D11DeviceContext* ctx = nullptr;
+    u64 generation = 1;              // bumped by InvalidateDeviceObjects: older GPU copies are stale
+    bool lost = false;
+    std::vector<Texture*> textures;  // every live texture (for the eager release on invalidation)
+};
+
 class Texture final : public ITexture {
 public:
-    Texture(int w, int h, TextureFormat f, ComPtr<ID3D11Texture2D> tex, ComPtr<ID3D11ShaderResourceView> srv)
-        : w_(w), h_(h), format_(f), tex_(std::move(tex)), srv_(std::move(srv)) {}
+    // Texture owned by the backend. Non-dynamic textures keep a CPU copy of their pixels so they can be
+    // recreated after a device loss; dynamic ones (font atlas, gradient LUT) come back cleared.
+    Texture(std::shared_ptr<DeviceLink> link, const TextureDesc& desc)
+        : link_(std::move(link)), w_(desc.width), h_(desc.height), format_(desc.format), dynamic_(desc.dynamic) {
+        link_->textures.push_back(this);
+    }
+    // Wrapped host view (never recreated).
+    Texture(std::shared_ptr<DeviceLink> link, int w, int h, TextureFormat f, ComPtr<ID3D11ShaderResourceView> srv)
+        : link_(std::move(link)), w_(w), h_(h), format_(f), wrapped_(true), srv_(std::move(srv)) {
+        gen_ = link_->generation;
+        link_->textures.push_back(this);
+    }
+    ~Texture() override { std::erase(link_->textures, this); }
+
     int Width() const override { return w_; }
     int Height() const override { return h_; }
     TextureFormat Format() const override { return format_; }
-    void* NativeHandle() const override { return srv_.Get(); }
-    ID3D11Texture2D* Resource() const { return tex_.Get(); }
+    void* NativeHandle() const override {
+        Restore();
+        return srv_.Get();
+    }
+
+    // First upload (`pixels` may be null: zeros).
+    bool Init(const void* pixels, u32 rowPitch) {
+        const size_t row = RowBytes();
+        if (!dynamic_) {
+            cpu_.assign(row * (size_t)h_, 0);
+            if (pixels) CopyRows(cpu_.data(), row, pixels, rowPitch ? rowPitch : (u32)row, row, h_);
+        }
+        gen_ = link_->generation;
+        return Create(dynamic_ ? pixels : cpu_.data(), dynamic_ ? rowPitch : (u32)row);
+    }
+
+    void Update(int x, int y, int w, int h, const void* pixels, u32 rowPitch) {
+        const size_t bpp = Bpp();
+        const u32 pitch = rowPitch ? rowPitch : (u32)(size_t(w) * bpp);
+        if (!cpu_.empty())
+            CopyRows(cpu_.data() + (size_t(y) * w_ + x) * bpp, RowBytes(), pixels, pitch, size_t(w) * bpp, h);
+        Restore();
+        if (!tex_ || !link_->ctx) return;
+        D3D11_BOX box{(UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1};
+        link_->ctx->UpdateSubresource(tex_.Get(), 0, &box, pixels, pitch, 0);
+    }
+
+    // Drops the GPU copy (device objects invalidated). Wrapped views are gone for good.
+    void ReleaseGpu() {
+        tex_.Reset();
+        srv_.Reset();
+    }
 
 private:
+    size_t Bpp() const { return format_ == TextureFormat::R8 ? 1u : 4u; }
+    size_t RowBytes() const { return size_t(w_) * Bpp(); }
+
+    static void CopyRows(u8* dst, size_t dstPitch, const void* src, size_t srcPitch, size_t rowBytes, int rows) {
+        for (int r = 0; r < rows; ++r)
+            std::memcpy(dst + size_t(r) * dstPitch, static_cast<const u8*>(src) + size_t(r) * srcPitch, rowBytes);
+    }
+
+    // Recreates the GPU copy after the backend moved to a new device generation.
+    void Restore() const {
+        if (wrapped_ || gen_ == link_->generation || !link_->device || link_->lost) return;
+        gen_ = link_->generation;  // one attempt per generation
+        Create(cpu_.empty() ? nullptr : cpu_.data(), (u32)RowBytes());
+    }
+
+    bool Create(const void* pixels, u32 rowPitch) const {
+        tex_.Reset();
+        srv_.Reset();
+        if (!link_->device) return false;
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = (UINT)w_;
+        td.Height = (UINT)h_;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = format_ == TextureFormat::R8 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;  // partial updates go through UpdateSubresource
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+        // Without pixels start from zeros (D3D does not promise cleared memory).
+        std::vector<u8> zeros;
+        D3D11_SUBRESOURCE_DATA init{};
+        if (pixels) {
+            init.pSysMem = pixels;
+            init.SysMemPitch = rowPitch ? rowPitch : (UINT)RowBytes();
+        } else {
+            zeros.assign(RowBytes() * (size_t)h_, 0);
+            init.pSysMem = zeros.data();
+            init.SysMemPitch = (UINT)RowBytes();
+        }
+        HRESULT hr = link_->device->CreateTexture2D(&td, &init, &tex_);
+        if (SUCCEEDED(hr)) hr = link_->device->CreateShaderResourceView(tex_.Get(), nullptr, &srv_);
+        if (FAILED(hr)) {
+            Log("[ideX dx11] CreateTexture %dx%d failed (0x%08X)\n", w_, h_, (unsigned)hr);
+            if (IsDeviceLostHr(hr) || FAILED(link_->device->GetDeviceRemovedReason())) link_->lost = true;
+            tex_.Reset();
+            srv_.Reset();
+            return false;
+        }
+        return true;
+    }
+
+    std::shared_ptr<DeviceLink> link_;
     int w_, h_;
     TextureFormat format_;
-    ComPtr<ID3D11Texture2D> tex_;  // null for wrapped views
-    ComPtr<ID3D11ShaderResourceView> srv_;
+    bool dynamic_ = false;
+    bool wrapped_ = false;
+    mutable ComPtr<ID3D11Texture2D> tex_;  // null for wrapped views
+    mutable ComPtr<ID3D11ShaderResourceView> srv_;
+    mutable u64 gen_ = 0;                  // DeviceLink generation of tex_ / srv_
+    std::vector<u8> cpu_;                  // tightly packed copy of the pixels (non-dynamic textures)
 };
 
 // Pooled texture used as render target and/or copy destination. Grows, never shrinks.
@@ -383,6 +496,10 @@ bool CreateDevice(const DeviceOptions& options, ID3D11Device** device, ID3D11Dev
         return SUCCEEDED(hr);
     };
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    if (options.forceWarp) {
+        if (options.debugLayer && tryCreate(D3D_DRIVER_TYPE_WARP, flags | D3D11_CREATE_DEVICE_DEBUG)) return true;
+        return tryCreate(D3D_DRIVER_TYPE_WARP, flags);
+    }
     if (options.debugLayer) {
         if (tryCreate(D3D_DRIVER_TYPE_HARDWARE, flags | D3D11_CREATE_DEVICE_DEBUG)) return true;
         Log("[ideX dx11] debug layer unavailable, creating a device without it\n");
@@ -401,6 +518,7 @@ struct Backend::Impl {
     ComPtr<ID3D11DeviceContext1> ctx1;  // ClearView (optional)
     BackendOptions options;
     bool valid = false;
+    std::shared_ptr<DeviceLink> link = std::make_shared<DeviceLink>();
 
     // Shaders and fixed state.
     ComPtr<ID3D11VertexShader> uiVS, blurVS, compositeVS;
@@ -435,7 +553,18 @@ struct Backend::Impl {
     Stats stats;
     StateBackup backup;
 
+    ~Impl() {
+        link->device = nullptr;  // textures that outlive the backend stop restoring themselves
+        link->ctx = nullptr;
+    }
     bool Init();
+    void ReleaseDeviceObjects();
+    // Records a device-removed / reset result. Returns true when `hr` failed.
+    bool Failed(HRESULT hr) {
+        if (SUCCEEDED(hr)) return false;
+        if (IsDeviceLostHr(hr) || (device && FAILED(device->GetDeviceRemovedReason()))) link->lost = true;
+        return true;
+    }
     bool EnsureBuffer(ComPtr<ID3D11Buffer>& buf, UINT& capacity, UINT count, UINT stride, UINT bind, bool structured);
     bool Upload(const RenderFrame& f);
     template <class T> void WriteCB(ID3D11Buffer* cb, const T& data);
@@ -452,6 +581,8 @@ struct Backend::Impl {
 
 bool Backend::Impl::Init() {
     if (!ctx) device->GetImmediateContext(&ctx);
+    link->device = device.Get();
+    link->ctx = ctx.Get();
     ctx.As(&ctx1);
     const bool dbg = options.debugShaders;
 
@@ -551,6 +682,34 @@ bool Backend::Impl::Init() {
            EnsureBuffer(primBuffer, primCapacity, 256, sizeof(GpuPrim), D3D11_BIND_SHADER_RESOURCE, true);
 }
 
+void Backend::Impl::ReleaseDeviceObjects() {
+    // With preserveState off our objects stay bound after Execute; unbind them so the device can die.
+    if (ctx && !options.preserveState) ctx->ClearState();
+    valid = false;
+    uiVS.Reset(), blurVS.Reset(), compositeVS.Reset();
+    uiPS.Reset(), blurDownPS.Reset(), blurUpPS.Reset(), blurCopyPS.Reset(), compositeHwPS.Reset(), compositeBlendPS.Reset();
+    layout.Reset();
+    blendPremul.Reset(), blendAdd.Reset(), blendScreen.Reset(), blendMultiply.Reset(), blendOpaque.Reset();
+    rasterizer.Reset(), depthOff.Reset(), linearClamp.Reset();
+    frameCB.Reset(), blurCB.Reset(), compositeCB.Reset();
+    vb.Reset(), ib.Reset(), primBuffer.Reset(), primSrv.Reset();
+    vbCapacity = ibCapacity = primCapacity = 0;
+    layerPool.clear();
+    backdropChain = {};
+    layerChain = {};
+    backdropCopy = {}, parentCopy = {}, resolveTex = {};
+    targetRtv = nullptr;  // the host's view belongs to the old device
+    atlasSrv = lutSrv = backdropSrv = nullptr;
+    // Textures drop their GPU copies now (so nothing keeps the old device alive) and restore lazily.
+    ++link->generation;
+    for (Texture* t : link->textures) t->ReleaseGpu();
+    link->device = nullptr;
+    link->ctx = nullptr;
+    ctx1.Reset();
+    ctx.Reset();
+    device.Reset();
+}
+
 bool Backend::Impl::EnsureBuffer(ComPtr<ID3D11Buffer>& buf, UINT& capacity, UINT count, UINT stride, UINT bind,
                                  bool structured) {
     if (buf && count <= capacity) return true;
@@ -565,7 +724,7 @@ bool Backend::Impl::EnsureBuffer(ComPtr<ID3D11Buffer>& buf, UINT& capacity, UINT
         bd.StructureByteStride = stride;
     }
     ComPtr<ID3D11Buffer> fresh;
-    if (FAILED(device->CreateBuffer(&bd, nullptr, &fresh))) {
+    if (Failed(device->CreateBuffer(&bd, nullptr, &fresh))) {
         Log("[ideX dx11] CreateBuffer (%u bytes) failed\n", bd.ByteWidth);
         return false;
     }
@@ -592,7 +751,7 @@ bool Backend::Impl::Upload(const RenderFrame& f) {
     auto upload = [&](ID3D11Buffer* buf, const void* data, size_t bytes) {
         if (!bytes) return true;
         D3D11_MAPPED_SUBRESOURCE m;
-        if (FAILED(ctx->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
+        if (Failed(ctx->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
         std::memcpy(m.pData, data, bytes);
         ctx->Unmap(buf, 0);
         return true;
@@ -604,7 +763,7 @@ bool Backend::Impl::Upload(const RenderFrame& f) {
 
 template <class T> void Backend::Impl::WriteCB(ID3D11Buffer* cb, const T& data) {
     D3D11_MAPPED_SUBRESOURCE m;
-    if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+    if (!Failed(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         std::memcpy(m.pData, &data, sizeof(T));
         ctx->Unmap(cb, 0);
     }
@@ -869,6 +1028,32 @@ Backend::~Backend() = default;
 
 bool Backend::IsValid() const { return impl_->valid; }
 
+bool Backend::IsDeviceLost() const {
+    Impl& m = *impl_;
+    if (!m.link->lost && m.device && FAILED(m.device->GetDeviceRemovedReason())) m.link->lost = true;
+    return m.link->lost;
+}
+
+long Backend::DeviceRemovedReason() const { return impl_->device ? impl_->device->GetDeviceRemovedReason() : S_OK; }
+
+void Backend::InvalidateDeviceObjects() {
+    if (impl_->link->device) impl_->ReleaseDeviceObjects();
+}
+
+bool Backend::CreateDeviceObjects(ID3D11Device* device, ID3D11DeviceContext* context) {
+    Impl& m = *impl_;
+    ComPtr<ID3D11Device> dev = device ? device : m.device.Get();
+    ComPtr<ID3D11DeviceContext> ctx = device ? context : m.ctx.Get();
+    if (m.link->device) m.ReleaseDeviceObjects();
+    m.device = dev;
+    m.ctx = ctx;  // null: the device's immediate context
+    if (!m.device) return false;
+    m.link->lost = false;
+    m.valid = m.Init();
+    if (!m.valid) Log("[ideX dx11] backend initialization failed\n");
+    return m.valid;
+}
+
 void Backend::SetRenderTarget(ID3D11RenderTargetView* rtv, int width, int height) {
     impl_->targetRtv = rtv;
     impl_->targetW = width;
@@ -881,56 +1066,25 @@ const Backend::Stats& Backend::LastStats() const { return impl_->stats; }
 
 TexturePtr Backend::WrapTexture(ID3D11ShaderResourceView* srv, int width, int height, TextureFormat format) {
     if (!srv) return nullptr;
-    return std::make_shared<Texture>(width, height, format, nullptr, ComPtr<ID3D11ShaderResourceView>(srv));
+    return std::make_shared<Texture>(impl_->link, width, height, format, ComPtr<ID3D11ShaderResourceView>(srv));
 }
 
 TexturePtr Backend::CreateTexture(const TextureDesc& desc, const void* pixels, u32 rowPitch) {
     if (!impl_->valid || desc.width <= 0 || desc.height <= 0) return nullptr;
-    const bool r8 = desc.format == TextureFormat::R8;
-    const UINT bpp = r8 ? 1u : 4u;
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = (UINT)desc.width;
-    td.Height = (UINT)desc.height;
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = r8 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;  // partial updates go through UpdateSubresource
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-
-    // Without pixels start from zeros (D3D does not promise cleared memory).
-    std::vector<u8> zeros;
-    D3D11_SUBRESOURCE_DATA init{};
-    if (pixels) {
-        init.pSysMem = pixels;
-        init.SysMemPitch = rowPitch ? rowPitch : td.Width * bpp;
-    } else {
-        zeros.assign(size_t(td.Width) * td.Height * bpp, 0);
-        init.pSysMem = zeros.data();
-        init.SysMemPitch = td.Width * bpp;
-    }
-    ComPtr<ID3D11Texture2D> tex;
-    ComPtr<ID3D11ShaderResourceView> srv;
-    if (FAILED(impl_->device->CreateTexture2D(&td, &init, &tex)) ||
-        FAILED(impl_->device->CreateShaderResourceView(tex.Get(), nullptr, &srv))) {
-        Log("[ideX dx11] CreateTexture %dx%d failed\n", desc.width, desc.height);
-        return nullptr;
-    }
-    return std::make_shared<Texture>(desc.width, desc.height, desc.format, std::move(tex), std::move(srv));
+    auto t = std::make_shared<Texture>(impl_->link, desc);
+    return t->Init(pixels, rowPitch) ? t : nullptr;
 }
 
 void Backend::UpdateTexture(ITexture* texture, int x, int y, int w, int h, const void* pixels, u32 rowPitch) {
     auto* t = static_cast<Texture*>(texture);
-    if (!t || !t->Resource() || !pixels || w <= 0 || h <= 0) return;
-    const UINT bpp = t->Format() == TextureFormat::R8 ? 1u : 4u;
-    D3D11_BOX box{(UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1};
-    impl_->ctx->UpdateSubresource(t->Resource(), 0, &box, pixels, rowPitch ? rowPitch : (UINT)w * bpp, 0);
+    if (!t || !pixels || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > t->Width() || y + h > t->Height()) return;
+    t->Update(x, y, w, h, pixels, rowPitch);
 }
 
 void Backend::Execute(const RenderFrame& frame) {
     Impl& m = *impl_;
     m.stats = Stats{};
-    if (!m.valid || !m.targetRtv) return;
+    if (!m.valid || !m.targetRtv || IsDeviceLost()) return;
 
     Target main;
     if (!DescribeTarget(m.targetRtv, main)) return;

@@ -48,7 +48,8 @@ struct AppDesc {
 // Frames are rendered on demand: while the Context does not need a redraw the loop sleeps in
 // MsgWaitForMultipleObjects (timeout = Context::TimeUntilNextRedraw()), so an idle app uses no CPU
 // or GPU. Animations run on vsync through the swap chain's frame-latency waitable object. The window
-// keeps rendering while it is being resized or moved.
+// keeps rendering while it is being resized or moved. When the D3D11 device is removed or reset (TDR,
+// driver update, GPU switch) the device and swap chain are recreated and the UI continues unchanged.
 // ===========================================================================
 class Application {
 public:
@@ -65,6 +66,9 @@ public:
     void Quit(int exitCode = 0);
     // Renders another frame even if the UI does not need one (e.g. after external state changed).
     void RequestRedraw();
+    // Testing aid: handles the next frame as if the device had been removed (the device and swap chain
+    // are recreated, textures re-uploaded). Real device losses are detected automatically.
+    void SimulateDeviceLoss();
 
     ui::Context& Context();
     ui::Widget* Root();

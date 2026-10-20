@@ -70,8 +70,8 @@ ctest --test-dir build -C Release
 Examples after the build:
 
 - `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects, animations and SVG (`--tab 4` opens the SVG page).
-- `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG.
-- `build/examples/dropin_dx11/Release/dropin_dx11.exe`: a plain Win32 + D3D11 app with ideX added through the ImGui-style backends.
+- `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG, `--warp` renders with the WARP software rasterizer, `--device-loss` (with `--screenshot`) recreates the device and checks that the frame comes out the same.
+- `build/examples/dropin_dx11/Release/dropin_dx11.exe`: a plain Win32 + D3D11 app with ideX added through the ImGui-style backends (`--frames N`, `--warp`, `--simulate-device-loss N`, `--screenshot file.png`).
 
 ## Quick start
 
@@ -299,6 +299,11 @@ ideX::DestroyContext();
 - The host's D3D11 pipeline state is saved and restored around ideX rendering.
 - Background blur blurs the host's scene, so "glass" menus work on top of a game.
 - Images: `ideX::ImplDX11_CreateTexture(w, h, rgba)` or `ImplDX11_WrapTexture(srv, w, h)` for your own textures.
+- Device loss (TDR, driver update, GPU switch): when `Present` returns `DXGI_ERROR_DEVICE_REMOVED` / `_RESET`
+  or `ideX::ImplDX11_IsDeviceLost()` is true, call `ideX::ImplDX11_InvalidateDeviceObjects()`, recreate your
+  device and swap chain, then `ideX::ImplDX11_CreateDeviceObjects(newDevice, newContext)`. The UI and textures
+  made with `ImplDX11_CreateTexture` survive; wrapped views are yours, wrap the new ones again.
+  `dropin_dx11 --simulate-device-loss 60` shows the sequence. `ideX::Application` does all of this by itself.
 
 For full control you can also use the lower-level pieces directly: `ideX::ui::Context`,
 `ideX::Renderer` and `ideX::dx11::Backend` (see `src/impl/` for how the backends combine them).

@@ -43,14 +43,48 @@ struct Application::Impl {
     double lastFrameTime = 0.0;
     float dt = 1.0f / 60.0f;
     float fps = 0.0f;
+    bool deviceLost = false;
+    int recreateFailures = 0;
 
     bool WantsFrame() const {
         return redrawRequested || sizeChanged || ui->NeedsRedraw() || renderer->WantsRedraw();
     }
+    bool CreateDeviceAndSwapChain();
+    bool RecreateDevice();
     void Frame();
 };
 
+bool Application::Impl::CreateDeviceAndSwapChain() {
+    dx11::DeviceOptions dopts;
+    dopts.debugLayer = desc.debugDevice;
+    if (!dx11::CreateDevice(dopts, &device, &context)) return false;
+    dx11::SwapChainDesc sd;
+    sd.hwnd = window->Handle();
+    sd.vsync = desc.vsync;
+    swapChain = std::make_unique<dx11::SwapChain>(device.Get(), sd);
+    return swapChain->IsValid();
+}
+
+// Device removed / reset: everything on the old device goes, the Renderer and the UI stay.
+bool Application::Impl::RecreateDevice() {
+    OutputDebugStringA("[ideX] D3D11 device lost, recreating the device and swap chain\n");
+    renderer->InvalidateDeviceObjects();
+    backend->InvalidateDeviceObjects();
+    swapChain.reset();
+    if (context) {
+        context->ClearState();
+        context->Flush();
+    }
+    context.Reset();
+    device.Reset();
+    if (!CreateDeviceAndSwapChain() || !backend->CreateDeviceObjects(device.Get(), context.Get())) return false;
+    deviceLost = false;
+    redrawRequested = true;
+    return true;
+}
+
 void Application::Impl::Frame() {
+    if (deviceLost) return;
     const int w = swapChain->Width(), h = swapChain->Height();
     if (w <= 0 || h <= 0) return;
 
@@ -71,12 +105,7 @@ void Application::Impl::Frame() {
 
     backend->SetRenderTarget(swapChain->RenderTargetView(), w, h);
     renderer->Render(lists, w, h, window->DpiScale(), desc.clearColor);
-    if (!swapChain->Present()) {
-        OutputDebugStringA("[ideX] D3D11 device removed, quitting\n");
-        running = false;
-        exitCode = 2;
-        PostQuitMessage(2);
-    }
+    if (!swapChain->Present() || backend->IsDeviceLost()) deviceLost = true;  // recreated by Run()
 }
 
 Application::Application(const AppDesc& desc) : impl_(std::make_unique<Impl>()) {
@@ -95,18 +124,11 @@ Application::Application(const AppDesc& desc) : impl_(std::make_unique<Impl>()) 
     m.window = std::make_unique<win32::Window>(wd);
     if (!m.window->Handle()) return;
 
-    dx11::DeviceOptions dopts;
-    dopts.debugLayer = desc.debugDevice;
-    if (!dx11::CreateDevice(dopts, &m.device, &m.context)) return;
-
-    dx11::SwapChainDesc sd;
-    sd.hwnd = m.window->Handle();
-    sd.vsync = desc.vsync;
-    m.swapChain = std::make_unique<dx11::SwapChain>(m.device.Get(), sd);
+    if (!m.CreateDeviceAndSwapChain()) return;
     dx11::BackendOptions bopts;
     bopts.preserveState = false;  // we own the device context
     m.backend = std::make_unique<dx11::Backend>(m.device.Get(), m.context.Get(), bopts);
-    if (!m.swapChain->IsValid() || !m.backend->IsValid()) return;
+    if (!m.backend->IsValid()) return;
     m.renderer = std::make_unique<Renderer>(*m.backend);
 
     if (desc.loadSystemFonts) win32::LoadSystemFonts(true);
@@ -118,7 +140,7 @@ Application::Application(const AppDesc& desc) : impl_(std::make_unique<Impl>()) 
     m.window->SetInputTarget(*m.ui);  // HandleMessage -> Context, incl. viewport on WM_SIZE / WM_DPICHANGED
 
     m.window->onResize = [&m](int w, int h, float) {
-        m.swapChain->Resize(w, h);
+        if (m.swapChain) m.swapChain->Resize(w, h);  // null only while a lost device is being recreated
         m.sizeChanged = true;
     };
     // WM_PAINT, live resize (after each WM_SIZE) and the ~60 Hz timer of the modal move/size loop.
@@ -160,6 +182,20 @@ int Application::Run() {
         }
         if (!m.running) break;
 
+        if (m.deviceLost) {
+            // Device removed / reset: recreate it; while that fails (driver restarting) retry for ~10 s.
+            if (!m.RecreateDevice()) {
+                if (++m.recreateFailures > 40) {
+                    OutputDebugStringA("[ideX] could not recreate the D3D11 device, quitting\n");
+                    m.exitCode = 2;
+                    break;
+                }
+                MsgWaitForMultipleObjectsEx(0, nullptr, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                continue;
+            }
+            m.recreateFailures = 0;
+        }
+
         const bool minimized = m.window->IsMinimized();
         if (minimized || !m.WantsFrame()) {
             // Idle: sleep until input arrives or the UI's next scheduled redraw (caret blink, tooltip).
@@ -195,6 +231,8 @@ void Application::Quit(int exitCode) {
 }
 
 void Application::RequestRedraw() { impl_->redrawRequested = true; }
+
+void Application::SimulateDeviceLoss() { impl_->deviceLost = true; }
 
 ui::Context& Application::Context() { return *impl_->ui; }
 ui::Widget* Application::Root() { return impl_->ui->Root(); }

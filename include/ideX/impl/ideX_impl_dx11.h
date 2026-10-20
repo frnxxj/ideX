@@ -34,6 +34,23 @@ void ImplDX11_NewFrame();
 // Nothing is cleared: the UI is composited over the existing contents (background blur blurs them).
 void ImplDX11_RenderDrawData(const DrawData* drawData, ID3D11RenderTargetView* rtv = nullptr);
 
+// Device loss (TDR, driver update, GPU switch), ImGui naming. ImplDX11_IsDeviceLost() turns true once the
+// device was removed or reset (ImplDX11_RenderDrawData then draws nothing). Typical recovery:
+//
+//     ideX::ImplDX11_InvalidateDeviceObjects();           // before releasing the old device
+//     ...release the old device / swap chain, create new ones...
+//     ideX::ImplDX11_CreateDeviceObjects(newDevice, newContext);
+//
+// Without arguments CreateDeviceObjects() rebuilds on the device passed to Init (ImplDX11_NewFrame does
+// that by itself after an InvalidateDeviceObjects() on a healthy device). The ideX context, its widgets
+// and every texture made by ImplDX11_CreateTexture survive (they are re-uploaded from a CPU copy).
+// Wrapped views (ImplDX11_WrapTexture) belong to the host: wrap the new ones again.
+// Calling ImplDX11_Shutdown() and ImplDX11_Init() with the new device also works, but starts from scratch
+// (textures made before Shutdown must be created again).
+bool ImplDX11_IsDeviceLost();
+void ImplDX11_InvalidateDeviceObjects();
+bool ImplDX11_CreateDeviceObjects(ID3D11Device* device = nullptr, ID3D11DeviceContext* deviceContext = nullptr);
+
 // Textures for DrawList::Image / ui::Image: upload pixels (straight alpha) or wrap a host SRV.
 TexturePtr ImplDX11_CreateTexture(int width, int height, const void* rgbaPixels);
 TexturePtr ImplDX11_WrapTexture(ID3D11ShaderResourceView* srv, int width, int height);

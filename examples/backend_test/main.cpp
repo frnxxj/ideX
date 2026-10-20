@@ -5,6 +5,8 @@
 //   backend_test                      interactive window (animated blur radius, mouse-follow ring)
 //   backend_test --screenshot a.png   render a fixed frame, save it as PNG and exit
 //   backend_test --log-input          print translated input events to the console
+//   --warp                            use the WARP software rasterizer (reference images)
+//   --device-loss                     with --screenshot: recreate the device and check the frame is unchanged
 #include "ideX/backends/dx11/DX11Backend.h"
 #include "ideX/backends/dx11/DX11SwapChain.h"
 #include "ideX/platform/win32/Win32Platform.h"
@@ -815,8 +817,13 @@ bool SavePng(const wchar_t* path, int imgW, int imgH, const u8* bgra, UINT pitch
     return SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
 }
 
-bool CaptureBackBuffer(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, const wchar_t* path,
-                       Crop crop = {}) {
+// Tightly packed copy of a (single-sampled) render target's texels.
+struct Pixels {
+    int w = 0, h = 0;
+    std::vector<u8> data;  // 4 bytes per texel, in the target's channel order
+};
+
+bool ReadTarget(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, Pixels& out) {
     ComPtr<ID3D11Resource> res;
     rtv->GetResource(&res);
     ComPtr<ID3D11Texture2D> tex;
@@ -832,9 +839,36 @@ bool CaptureBackBuffer(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Render
     ctx->CopyResource(staging.Get(), tex.Get());
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
-    bool ok = SavePng(path, (int)td.Width, (int)td.Height, (const u8*)m.pData, m.RowPitch, crop);
+    out.w = (int)td.Width;
+    out.h = (int)td.Height;
+    out.data.resize(size_t(out.w) * out.h * 4);
+    for (int y = 0; y < out.h; ++y)
+        std::memcpy(&out.data[size_t(y) * out.w * 4], (const u8*)m.pData + size_t(y) * m.RowPitch, size_t(out.w) * 4);
     ctx->Unmap(staging.Get(), 0);
-    return ok;
+    return true;
+}
+
+bool CaptureBackBuffer(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, const wchar_t* path,
+                       Crop crop = {}) {
+    Pixels p;
+    return ReadTarget(dev, ctx, rtv, p) && SavePng(path, p.w, p.h, p.data.data(), UINT(p.w * 4), crop);
+}
+
+// Largest per-channel difference and the number of texels differing by more than `threshold`.
+struct ImageDiff {
+    int maxDiff = 0;
+    size_t differing = 0;
+};
+ImageDiff Compare(const Pixels& a, const Pixels& b, int threshold) {
+    ImageDiff d;
+    if (a.w != b.w || a.h != b.h) return {255, size_t(std::max(a.w * a.h, b.w * b.h))};
+    for (size_t i = 0; i < a.data.size(); i += 4) {
+        int m = 0;
+        for (int c = 0; c < 3; ++c) m = std::max(m, std::abs((int)a.data[i + c] - (int)b.data[i + c]));
+        d.maxDiff = std::max(d.maxDiff, m);
+        if (m > threshold) ++d.differing;
+    }
+    return d;
 }
 
 int DumpDebugMessages(ID3D11Device* dev) {
@@ -944,11 +978,15 @@ bool CheckStatePreserved(ID3D11Device* dev, ID3D11DeviceContext* ctx, dx11::Back
 int main(int argc, char** argv) {
     const char* screenshot = nullptr;
     bool logInput = false;
+    bool warp = false;
+    bool deviceLossTest = false;
     float scaleOverride = 0;
     std::vector<std::pair<Crop, std::string>> zooms;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--log-input")) logInput = true;
+        else if (!std::strcmp(argv[i], "--warp")) warp = true;
+        else if (!std::strcmp(argv[i], "--device-loss")) deviceLossTest = true;
         else if (!std::strcmp(argv[i], "--scale") && i + 1 < argc) scaleOverride = (float)std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--zoom") && i + 6 < argc) {
             Crop c{std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), std::atoi(argv[i + 3]), std::atoi(argv[i + 4]),
@@ -970,6 +1008,7 @@ int main(int argc, char** argv) {
     ComPtr<ID3D11DeviceContext> context;
     dx11::DeviceOptions devOpts;
     devOpts.debugLayer = true;
+    devOpts.forceWarp = warp;
     if (!dx11::CreateDevice(devOpts, &device, &context)) {
         std::printf("no D3D11 device\n");
         return 1;
@@ -981,15 +1020,15 @@ int main(int argc, char** argv) {
         sd.width = (int)std::lround(1280 * scaleOverride);
         sd.height = (int)std::lround(900 * scaleOverride);
     }
-    dx11::SwapChain swapChain(device.Get(), sd);
+    auto swapChain = std::make_unique<dx11::SwapChain>(device.Get(), sd);
     dx11::BackendOptions bo;
     bo.preserveState = true;
     dx11::Backend backend(device.Get(), context.Get(), bo);
-    if (!swapChain.IsValid() || !backend.IsValid()) {
+    if (!swapChain->IsValid() || !backend.IsValid()) {
         std::printf("swap chain or backend failed\n");
         return 1;
     }
-    std::printf("backend: %s, tearing supported: %d, dpi scale %.2f\n", backend.Name(), swapChain.TearingSupported(),
+    std::printf("backend: %s, tearing supported: %d, dpi scale %.2f\n", backend.Name(), swapChain->TearingSupported(),
                 window.DpiScale());
 
     // Textures.
@@ -1020,7 +1059,7 @@ int main(int argc, char** argv) {
     bool deviceLost = false;
 
     auto render = [&](float time) {
-        const int w = swapChain.Width(), h = swapChain.Height();
+        const int w = swapChain->Width(), h = swapChain->Height();
         const float scale = pixelScale();
         if (scale != atlasScale) {  // DPI changed: re-rasterize the labels (exercises UpdateTexture)
             atlasScale = scale;
@@ -1031,29 +1070,29 @@ int main(int argc, char** argv) {
         scene.Reset(scale);
         BuildScene(scene, time, input.mouse, Vec2((float)w, (float)h) / scale);
         RenderFrame frame = scene.Frame(w, h, atlas.get(), lut.get(), Color::Hex(0x0B1020));
-        backend.SetRenderTarget(swapChain.RenderTargetView(), w, h);
+        backend.SetRenderTarget(swapChain->RenderTargetView(), w, h);
         backend.Execute(frame);
     };
 
-    window.onResize = [&](int w, int h, float) { swapChain.Resize(w, h); };
+    window.onResize = [&](int w, int h, float) { swapChain->Resize(w, h); };
     window.onPaint = [&] {
         render((float)(win32::TimeSeconds() - start));
-        swapChain.Present();
+        swapChain->Present();
     };
 
     if (screenshot) {
         // Fixed time, a few frames so every path runs more than once, then save.
         for (int i = 0; i < 3; ++i) render(1.0f);
         std::wstring path = win32::Utf8ToWide(screenshot);
-        bool ok = CaptureBackBuffer(device.Get(), context.Get(), swapChain.RenderTargetView(), path.c_str());
+        bool ok = CaptureBackBuffer(device.Get(), context.Get(), swapChain->RenderTargetView(), path.c_str());
         const auto& st = backend.LastStats();
         std::printf("screenshot %s: %s (%dx%d), draws %u, blur passes %u, layers %u, backdrops %u\n", screenshot,
-                    ok ? "saved" : "FAILED", swapChain.Width(), swapChain.Height(), st.drawCalls, st.blurPasses,
+                    ok ? "saved" : "FAILED", swapChain->Width(), swapChain->Height(), st.drawCalls, st.blurPasses,
                     st.layers, st.backdrops);
         for (const auto& [crop, file] : zooms) {
             std::wstring zp = win32::Utf8ToWide(file);
             std::printf("zoom %s: %s\n", file.c_str(),
-                        CaptureBackBuffer(device.Get(), context.Get(), swapChain.RenderTargetView(), zp.c_str(), crop)
+                        CaptureBackBuffer(device.Get(), context.Get(), swapChain->RenderTargetView(), zp.c_str(), crop)
                             ? "saved"
                             : "FAILED");
         }
@@ -1066,9 +1105,45 @@ int main(int argc, char** argv) {
                     CheckStatePreserved(device.Get(), context.Get(), backend, frame, 1280, 900, 1) ? "OK" : "FAILED");
         std::printf("state preserved after Execute (embedded, 4x MSAA host target): %s\n",
                     CheckStatePreserved(device.Get(), context.Get(), backend, frame, 1280, 900, 4) ? "OK" : "FAILED");
+        bool lossOk = true;
+        if (deviceLossTest) {
+            // Simulated device loss: everything ideX made goes with the old device, a new device and swap
+            // chain are created, and the same frame must come out identical. Static textures (LUT, image)
+            // restore themselves from the backend's CPU copies; the dynamic atlas is re-uploaded by its
+            // owner (this test), as Renderer::InvalidateDeviceObjects() arranges for the real font atlas.
+            Pixels before, after;
+            render(1.0f);
+            ReadTarget(device.Get(), context.Get(), swapChain->RenderTargetView(), before);
+            backend.InvalidateDeviceObjects();
+            swapChain.reset();
+            context->ClearState();
+            context->Flush();
+            context.Reset();
+            const ULONG refs = device.Detach()->Release();  // 0: nothing keeps the old device alive
+            lossOk = dx11::CreateDevice(devOpts, &device, &context);
+            if (lossOk) {
+                swapChain = std::make_unique<dx11::SwapChain>(device.Get(), sd);
+                lossOk = swapChain->IsValid() && backend.CreateDeviceObjects(device.Get(), context.Get());
+            }
+            if (lossOk) {
+                backend.UpdateTexture(atlas.get(), 0, 0, LabelAtlas::kSize, LabelAtlas::kSize, labels.Pixels().data(),
+                                      LabelAtlas::kSize);
+                render(1.0f);
+                lossOk = ReadTarget(device.Get(), context.Get(), swapChain->RenderTargetView(), after);
+            }
+            const ImageDiff d = Compare(before, after, 0);
+            lossOk = lossOk && refs == 0 && d.differing == 0;
+            std::printf("device loss: old device references left after invalidation: %lu, frame on the new device: %s "
+                        "(max diff %d, %zu texels differ)\n",
+                        refs, lossOk ? "identical" : "FAILED", d.maxDiff, d.differing);
+            if (lossOk) {
+                std::wstring ap = win32::Utf8ToWide(std::string(screenshot) + ".after_device_loss.png");
+                CaptureBackBuffer(device.Get(), context.Get(), swapChain->RenderTargetView(), ap.c_str());
+            }
+        }
         int warnings = DumpDebugMessages(device.Get());
         std::printf("D3D11 debug layer: %s\n", warnings < 0 ? "not available" : warnings == 0 ? "no warnings" : "see above");
-        return ok ? 0 : 2;
+        return ok && lossOk ? 0 : 2;
     }
 
     MSG msg{};
@@ -1083,9 +1158,9 @@ int main(int argc, char** argv) {
             WaitMessage();
             continue;
         }
-        swapChain.WaitForNextFrame();
+        swapChain->WaitForNextFrame();
         render((float)(win32::TimeSeconds() - start));
-        deviceLost = !swapChain.Present();
+        deviceLost = !swapChain->Present();
         ++frames;
         const double now = win32::TimeSeconds();
         if (now - lastTitle > 0.5) {
