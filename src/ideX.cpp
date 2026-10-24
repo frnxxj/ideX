@@ -3,6 +3,7 @@
 // files you need:
 //   ideX_win32.cpp  (Win32 platform + ImGui-style impl)
 //   ideX_dx11.cpp   (Direct3D 11 renderer + ImGui-style impl)
+//   ideX_dx12.cpp   (Direct3D 12 renderer + ImGui-style impl)
 //   ideX_app.cpp    (optional: ideX::Application, a ready-made window + device + UI)
 // Include directories: <ideX>/include and <ideX>/third_party/freetype/include. C++20.
 // The CMake build compiles the individual files instead; keep this list in sync with src/.

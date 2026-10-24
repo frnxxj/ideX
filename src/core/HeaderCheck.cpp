@@ -61,6 +61,11 @@
 #include "ideX/impl/ideX_impl_dx11.h"
 #endif
 
+#if defined(IDEX_BACKEND_DX12)
+#include "ideX/backends/dx12/DX12Backend.h"
+#include "ideX/impl/ideX_impl_dx12.h"
+#endif
+
 #if defined(IDEX_PLATFORM_WIN32) && defined(IDEX_BACKEND_DX11)
 #include "ideX/app/Application.h"
 #endif

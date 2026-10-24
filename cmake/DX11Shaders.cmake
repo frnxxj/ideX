@@ -1,4 +1,4 @@
-# DX11 shaders (included from the root CMakeLists.txt).
+# DX11 shaders (included from the root CMakeLists.txt). The DX12 backend runs the same bytecode.
 #
 # Two committed files are generated from src/backends/dx11/shaders/*.hlsl, so the drop-in build needs
 # neither CMake nor the Windows SDK shader compiler:

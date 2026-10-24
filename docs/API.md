@@ -2,16 +2,16 @@
 
 A map of the public API: what each module is for, its main types, and where to read the details.
 The headers under [`include/ideX`](../include/ideX) are the reference; each one starts with a usage
-comment. Everything lives in namespace `ideX` (UI in `ideX::ui`, Direct3D 11 in `ideX::dx11`, Win32 in
-`ideX::win32`). `#include <ideX/ideX.h>` pulls in the platform-independent parts.
+comment. Everything lives in namespace `ideX` (UI in `ideX::ui`, Direct3D 11 in `ideX::dx11`, Direct3D 12 in
+`ideX::dx12`, Win32 in `ideX::win32`). `#include <ideX/ideX.h>` pulls in the platform-independent parts.
 
 Which entry point to use:
 
 | You have | Use |
 |---|---|
 | nothing yet, want a window with UI | [`Application`](#application) |
-| your own Win32 + D3D11 app or game | [ImGui-style backends](#imgui-style-integration) (`ImplWin32_*`, `ImplDX11_*`) |
-| your own loop, want full control | [`ui::Context`](#ui) + [`Renderer`](#renderer-and-backends) + [`dx11::Backend`](#direct3d-11) |
+| your own Win32 + D3D11 / D3D12 app or game | [ImGui-style backends](#imgui-style-integration) (`ImplWin32_*`, `ImplDX11_*` / `ImplDX12_*`) |
+| your own loop, want full control | [`ui::Context`](#ui) + [`Renderer`](#renderer-and-backends) + [`dx11::Backend`](#direct3d-11) / [`dx12::Backend`](#direct3d-12) |
 | only 2D drawing, no widgets | [`DrawList`](#drawing) + `Renderer` + a backend |
 
 ## Core
@@ -58,7 +58,8 @@ Which entry point to use:
 - `Renderer` merges DrawLists into one `RenderFrame` and hands it to an `IRenderBackend`. It owns the GPU
   copies of the font atlas and the gradient LUT. `Render(lists, width, height, pixelScale, clear)`.
   `InvalidateDeviceObjects()` after a device loss (atlas and LUT are re-uploaded on the next frame).
-- `IRenderBackend` is the contract every backend implements: `CreateTexture`, `UpdateTexture`, `Execute`.
+- `IRenderBackend` is the contract every backend implements (D3D11 and D3D12 so far): `CreateTexture`,
+  `UpdateTexture`, `Execute`. Where a frame goes (target, command list, frame pacing) is backend-specific API.
   `RenderBackend.h` documents the vertex / primitive / command encoding (`DrawVertex`, `GpuPrim`,
   `DrawCmd`).
 - `ITexture` / `TexturePtr`: backend textures for `DrawList::Image` and `ui::Image`. Pixels are given
@@ -83,6 +84,31 @@ Which entry point to use:
     (loads `d3dcompiler_47.dll` on demand).
 - `dx11::SwapChain`: flip-model swap chain with a frame-latency waitable object, tearing support,
   occlusion detection. `Present()` returns false when the device was removed.
+
+## Direct3D 12
+
+[`backends/dx12/DX12Backend.h`](../include/ideX/backends/dx12/DX12Backend.h)
+
+- `dx12::CreateDevice(DeviceOptions, &device)`: default hardware adapter (debug layer optional), WARP
+  fallback or `forceWarp`.
+- `dx12::Backend(device, queue, BackendOptions)`: the D3D12 `IRenderBackend`, with the same features and
+  output as the D3D11 one (it runs the same precompiled shaders). It never owns the device, the queue or the
+  target, and records into the host's command list. Per frame: `BeginFrame()` (rotates the per-frame upload
+  ring and descriptors over `framesInFlight` slots), `SetCommandList(list)`, `SetRenderTarget(resource, w, h,
+  viewFormat, state)`, then `Execute` (through `Renderer::Render`). Works on typeless, sRGB-view, typed
+  `_SRGB` and MSAA targets in any resource state (left as it was).
+  - Synchronization: with a `queue` the backend fences its own per-frame memory; without one the host's
+    frame fences must cover `framesInFlight` frames.
+  - Descriptors: own shader-visible heaps, or a range of the host's heap (`BackendOptions::srvHeap`,
+    `srvHeapFirst`, `srvHeapCount`).
+  - Textures: `CreateTexture` / `UpdateTexture` copy the pixels; the GPU copies are recorded at the start of
+    the next `Execute`. RGBA8 is stored premultiplied, images get mipmaps (built on the CPU).
+    `WrapTexture(resource, format, premultiplied)` for host textures; `NativeHandle()` is the
+    `ID3D12Resource*`.
+  - Device loss: `IsDeviceLost()`, `InvalidateDeviceObjects()`, `CreateDeviceObjects(newDevice, newQueue
+    [, options])`; textures from `CreateTexture` survive.
+  - `LastStats()`: draw calls, blur passes, layers, layer texture memory, uploaded texture regions.
+  - `BackendOptions::debugShaders` as for D3D11.
 
 ## Platform (Win32)
 
@@ -123,7 +149,8 @@ Which entry point to use:
 ## ImGui-style integration
 
 [`Integration.h`](../include/ideX/Integration.h), [`impl/ideX_impl_win32.h`](../include/ideX/impl/ideX_impl_win32.h),
-[`impl/ideX_impl_dx11.h`](../include/ideX/impl/ideX_impl_dx11.h)
+[`impl/ideX_impl_dx11.h`](../include/ideX/impl/ideX_impl_dx11.h),
+[`impl/ideX_impl_dx12.h`](../include/ideX/impl/ideX_impl_dx12.h)
 
 - Frame API around a global context: `CreateContext`, `DestroyContext`, `GetRoot`, `NewFrame`, `Render`,
   `GetDrawData`, `GetIO` (`FrameIO`: `deltaTime`, `displaySize`, `pixelScale`, `wantCaptureMouse`,
@@ -133,7 +160,13 @@ Which entry point to use:
 - D3D11: `ImplDX11_Init(device, context)`, `ImplDX11_NewFrame`, `ImplDX11_RenderDrawData(drawData, rtv)`,
   `ImplDX11_Shutdown`, `ImplDX11_CreateTexture`, `ImplDX11_WrapTexture`, and for device loss
   `ImplDX11_IsDeviceLost`, `ImplDX11_InvalidateDeviceObjects`, `ImplDX11_CreateDeviceObjects`.
-- Complete example: [`examples/dropin_dx11/main.cpp`](../examples/dropin_dx11/main.cpp).
+- D3D12: `ImplDX12_Init(device, numFramesInFlight, rtvFormat, queue)` or `ImplDX12_Init(ImplDX12_InitInfo)`
+  (adds an optional descriptor range of the host's heap), `ImplDX12_NewFrame`,
+  `ImplDX12_RenderDrawData(drawData, commandList, renderTarget, state)`, `ImplDX12_Shutdown`,
+  `ImplDX12_CreateTexture`, `ImplDX12_WrapTexture`, `ImplDX12_IsDeviceLost`, `ImplDX12_InvalidateDeviceObjects`,
+  `ImplDX12_CreateDeviceObjects`.
+- Complete examples: [`examples/dropin_dx11/main.cpp`](../examples/dropin_dx11/main.cpp),
+  [`examples/dropin_dx12/main.cpp`](../examples/dropin_dx12/main.cpp).
 
 ## Application
 

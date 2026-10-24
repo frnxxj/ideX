@@ -8,8 +8,9 @@ namespace ideX {
 
 // ===========================================================================
 // GPU-facing data produced by DrawList / Renderer and consumed by backends.
-// Every backend (DX11 now; DX12, Vulkan, OpenGL, Metal later) implements
-// IRenderBackend and executes a RenderFrame with its own shaders.
+// Every backend (DX11 and DX12 now; Vulkan, OpenGL, Metal later) implements
+// IRenderBackend and executes a RenderFrame with its own shaders. Where a frame goes (render target,
+// and for explicit APIs the command list and frame pacing) is set through the backend's own API.
 // ===========================================================================
 
 enum class TextureFormat : u8 { R8, RGBA8 };
@@ -27,7 +28,7 @@ public:
     virtual int Width() const = 0;
     virtual int Height() const = 0;
     virtual TextureFormat Format() const = 0;
-    // Backend-native handle (ID3D11ShaderResourceView* for DX11).
+    // Backend-native handle (ID3D11ShaderResourceView* for DX11, ID3D12Resource* for DX12).
     virtual void* NativeHandle() const = 0;
 };
 using TexturePtr = std::shared_ptr<ITexture>;
@@ -132,9 +133,11 @@ class IRenderBackend {
 public:
     virtual ~IRenderBackend() = default;
     virtual const char* Name() const = 0;
+    // CreateTexture / UpdateTexture copy the pixels before returning. The GPU copy may happen later, but
+    // before the next Execute() draws anything (DX12 records it at the start of that frame's commands).
     virtual TexturePtr CreateTexture(const TextureDesc& desc, const void* pixels, u32 rowPitch) = 0;
     virtual void UpdateTexture(ITexture* texture, int x, int y, int w, int h, const void* pixels, u32 rowPitch) = 0;
-    // Executes the frame into the backend's current render target.
+    // Executes the frame into the backend's current render target (may be called several times per frame).
     virtual void Execute(const RenderFrame& frame) = 0;
 };
 
