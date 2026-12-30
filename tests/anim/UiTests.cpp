@@ -1287,6 +1287,9 @@ TEST(ColorFormat_FormatAndParse) {
     CHECK(!ParseColor("cmyk(1 2 3 4)", out));
     CHECK(!ParseColor("1, 2, 3, 4, 5", out, ColorFormat::Rgb));
     CHECK(!ParseColor("red", out));
+    CHECK(!ParseColor("rgb(nan 0 0)", out));
+    CHECK(!ParseColor("hsl(inf 50% 50%)", out));
+    CHECK(!ParseColor("rgb(255 0 0 / -inf)", out));
 }
 
 TEST(ColorPicker_FormatsMenuClipboardEyedropper) {

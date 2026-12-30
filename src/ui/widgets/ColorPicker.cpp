@@ -171,7 +171,7 @@ bool ParseColor(std::string_view text, Color& out, ColorFormat assumed) {
             tok.remove_suffix(1);
         }
         const auto [end, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), num.v);
-        if (ec != std::errc() || end != tok.data() + tok.size()) return false;
+        if (ec != std::errc() || end != tok.data() + tok.size() || !std::isfinite(num.v)) return false;
     }
     if (count < 3) return false;
     // Fractions given without '%': 0..1 as they are, larger numbers as percentages.
