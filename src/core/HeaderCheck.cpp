@@ -51,6 +51,10 @@
 #include "ideX/Integration.h"
 #include "ideX/ideX.h"
 
+#if defined(IDEX_PLATFORM_GLFW)
+#include "ideX/platform/glfw/GlfwPlatform.h"
+#endif
+
 #if defined(IDEX_PLATFORM_WIN32)
 #include "ideX/platform/win32/Win32Fonts.h"
 #include "ideX/platform/win32/Win32Platform.h"

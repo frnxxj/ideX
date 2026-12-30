@@ -1,0 +1,8 @@
+if(IDEX_PLATFORM_GLFW)
+    add_executable(ideX_glfw_tests GlfwTests.cpp)
+    target_link_libraries(ideX_glfw_tests PRIVATE ideX)
+    add_test(NAME ideX_glfw_headless COMMAND ideX_glfw_tests --null)
+    if(WIN32)
+        add_test(NAME ideX_glfw_native COMMAND ideX_glfw_tests)
+    endif()
+endif()
