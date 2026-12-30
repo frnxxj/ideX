@@ -1,5 +1,10 @@
 # ideX
 
+**Noncommercial use only.** The [ideX Noncommercial License 1.0](LICENSE) permits use,
+modification and redistribution for noncommercial purposes. Include the license and copyright
+notices when redistributing source or binaries. [Third-party libraries](third_party/README.md)
+retain their own licenses.
+
 A C++20 framework for 2D rendering and UI. It is as convenient as Dear ImGui but more flexible: a
 retained widget tree, Figma-level drawing (gradients, background blur, shadows, noise, arbitrary
 paths) and an engine for smooth animations.

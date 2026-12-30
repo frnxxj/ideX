@@ -1,6 +1,7 @@
 # Third-party code
 
-Vendored so ideX builds offline and can be dropped into any project without a package manager.
+These libraries are bundled for offline builds without a package manager. Each retains its own
+license. The [ideX Noncommercial License](../LICENSE) applies to ideX's original material.
 
 | Library | Version | License | Used for |
 |---|---|---|---|
