@@ -26,6 +26,7 @@ public:
         float width = 120.0f;
         float minWidth = 40.0f;
         bool sortable = true;
+        // Finite numbers first. Empty, partial and non-finite values stay last in input order.
         bool numeric = false;     // sort by numeric value, right-aligned
         TextAlign align = TextAlign::Left;
         Column& Numeric(bool on = true) { numeric = on; align = on ? TextAlign::Right : TextAlign::Left; return *this; }

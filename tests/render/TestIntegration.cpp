@@ -5,11 +5,57 @@
 #include "ideX/anim/Tween.h"
 #include "ideX/ui/Context.h"
 #include "ideX/ui/widgets/Label.h"
+#include "ideX/ui/widgets/Table.h"
 #include "render/FontSystem.h"
 
 #include <memory>
 
 using namespace ideX;
+
+TEST(FallbackChangeRequestsLayout) {
+    auto font = Font::LoadFromFile("C:/Windows/Fonts/arial.ttf");
+    auto emoji = Font::LoadFromFile("C:/Windows/Fonts/seguiemj.ttf");
+    if (!font || !emoji) return;
+    ui::Context ctx;
+    ctx.SetViewport({400, 200}, 1);
+    auto theme = ctx.GetTheme();
+    theme.font = font;
+    ctx.SetTheme(theme);
+    auto* label = ctx.Root()->Add<ui::Label>("\xF0\x9F\x98\x80");
+    ctx.Update(0);
+    ctx.Render();
+    CHECK(!ctx.NeedsRedraw());
+    font->AddFallback(emoji);
+    CHECK(ctx.NeedsRedraw() && ctx.TimeUntilNextRedraw() == 0);
+    ctx.Update(0);
+    ctx.Render();
+    CHECK_NEAR(label->DesiredSize().x, font->MeasureWidth(label->text, label->ResolvedFontSize()), 0.01f);
+    CHECK(!ctx.NeedsRedraw());
+}
+
+TEST(TableClipsColumnsAfterPartiallyVisibleCell) {
+    if (!TestFont()) return;
+    ui::Context ctx;
+    auto theme = ctx.GetTheme();
+    theme.font = TestFont();
+    ctx.SetTheme(theme);
+    auto* t = ctx.Root()->Add<ui::Table>();
+    t->rows = {{"A", "B", "C"}};
+    auto draw = [&](float width) {
+        DrawList dl;
+        t->PaintHeader(dl, {0, 0, width, 32});
+        t->PaintRow(dl, 0, {0, 32, width, 30}, {});
+        return dl.Vertices().size();
+    };
+    t->AddColumn("A", 100);
+    const size_t one = draw(150);
+    t->AddColumn("B", 100);
+    const size_t two = draw(150);
+    CHECK(two > one);
+    t->AddColumn("C", 100);
+    CHECK(draw(150) == two);
+    CHECK(draw(250) > two);
+}
 
 // Issue #11: Animator::Global() keeps running when the context that ticked it is destroyed.
 TEST(GlobalAnimatorOwnershipMovesToLiveContext) {

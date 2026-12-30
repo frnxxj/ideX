@@ -19,8 +19,22 @@ bool TreeContains(const TreeNode* root, const TreeNode* n) {
 TreeNode* TreeNode::Add(std::string childText) {
     auto n = std::make_unique<TreeNode>(std::move(childText));
     n->parent_ = this;
+    n->owner_ = owner_;
     children_.push_back(std::move(n));
+    if (owner_) owner_->StructureChanged();
     return children_.back().get();
+}
+
+void TreeNode::Clear() {
+    if (children_.empty()) return;
+    if (owner_) {
+        if (owner_->selectedNode_ && TreeContains(this, owner_->selectedNode_)) {
+            owner_->selectedNode_ = nullptr;
+            owner_->selected_ = -1;
+        }
+        owner_->StructureChanged();
+    }
+    children_.clear();
 }
 
 int TreeNode::Depth() const {
@@ -29,30 +43,34 @@ int TreeNode::Depth() const {
     return d;
 }
 
-TreeView::TreeView() = default;
+TreeView::TreeView() { root_.owner_ = this; }
 TreeView::~TreeView() = default;
 
-void TreeView::FlattenNode(TreeNode* n) {
+void TreeView::StructureChanged() {
+    if (!rowsDirty_) Invalidate();
+    rowsDirty_ = selectionDirty_ = true;
+}
+
+void TreeView::FlattenNode(const TreeNode* n) const {
     for (auto& c : n->children_) {
         rows_.push_back(c.get());
         if (c->expanded_) FlattenNode(c.get());
     }
 }
 
-void TreeView::Flatten() {
+void TreeView::EnsureRows() const {
+    if (!rowsDirty_) return;
     rows_.clear();
     FlattenNode(&root_);
-    if (selectedNode_) {
-        auto it = std::find(rows_.begin(), rows_.end(), selectedNode_);
-        if (it != rows_.end()) {
-            selected_ = int(it - rows_.begin());
-        } else {
-            selected_ = -1;
-            if (!TreeContains(&root_, selectedNode_)) selectedNode_ = nullptr;  // removed by the application
-        }
-    } else {
-        selected_ = -1;
-    }
+    rowsDirty_ = false;
+}
+
+void TreeView::Flatten() {
+    EnsureRows();
+    if (!selectionDirty_) return;
+    selectionDirty_ = false;
+    auto it = selectedNode_ ? std::find(rows_.begin(), rows_.end(), selectedNode_) : rows_.end();
+    selected_ = it == rows_.end() ? -1 : int(it - rows_.begin());
 }
 
 int TreeView::RowOf(const TreeNode* node) {
@@ -68,6 +86,7 @@ TreeNode* TreeView::NodeAt(size_t row) {
 
 void TreeView::SetExpanded(TreeNode* node, bool expanded) {
     if (!node || node == &root_ || node->expanded_ == expanded) return;
+    StructureChanged();
     node->expanded_ = expanded;
     const Theme& t = GetTheme();
     node->chevron_.Set(expanded ? 1.0f : 0.0f, t.springBouncy);
@@ -94,8 +113,14 @@ void TreeView::ExpandAll(bool expanded) {
         }
     };
     walk(walk, &root_);
+    TreeNode* previous = selectedNode_;
+    if (!expanded)
+        while (selectedNode_ && selectedNode_->parent_ && selectedNode_->parent_ != &root_)
+            selectedNode_ = selectedNode_->parent_;
+    StructureChanged();
     Flatten();
     Invalidate();
+    if (previous != selectedNode_ && onNodeSelect) onNodeSelect(selectedNode_);
 }
 
 void TreeView::SelectNode(TreeNode* node, bool notify) {
@@ -115,7 +140,10 @@ Rect TreeView::ChevronRect(size_t row) const {
     return {x, r.y, kTreeChevronW, r.h};
 }
 
-std::string TreeView::RowText(size_t row) const { return row < rows_.size() ? rows_[row]->text : std::string(); }
+std::string TreeView::RowText(size_t row) const {
+    EnsureRows();
+    return row < rows_.size() ? rows_[row]->text : std::string();
+}
 
 void TreeView::PaintRow(DrawList& dl, size_t row, const Rect& r, const RowState& s) {
     const Theme& t = GetTheme();
@@ -125,7 +153,8 @@ void TreeView::PaintRow(DrawList& dl, size_t row, const Rect& r, const RowState&
     if (fade) dl.PushOpacity(reveal);
     Rect chev = ChevronRect(row);
     // Indentation guides.
-    for (int d = 0; d < n->Depth(); ++d) {
+    const int depth = n->Depth();
+    for (int d = 0; d < depth; ++d) {
         float gx = r.x + 6.0f + float(d) * indent + kTreeChevronW * 0.5f;
         dl.FillRect({gx, r.y, 1.0f, r.h}, t.border.MultiplyAlpha(0.7f));
     }
@@ -159,12 +188,13 @@ void TreeView::SyncFromList() {
 }
 
 void TreeView::OnUpdate(float dt) {
+    Flatten();
     SyncFromList();
-    Flatten();  // picks up nodes the application added or removed
     VirtualList::OnUpdate(dt);
 }
 
 void TreeView::OnRowActivated(size_t row) {
+    Flatten();
     if (row >= rows_.size()) return;
     TreeNode* n = rows_[row];
     SyncFromList();
@@ -173,6 +203,7 @@ void TreeView::OnRowActivated(size_t row) {
 }
 
 bool TreeView::OnRowMouseDown(size_t row, Vec2 local, const MouseEvent& e) {
+    Flatten();
     if (row >= rows_.size()) return false;
     TreeNode* n = rows_[row];
     if (n->HasChildren() && ChevronRect(row).Expanded(Vec2{3.0f, 0.0f}).Contains(local)) {
@@ -185,6 +216,7 @@ bool TreeView::OnRowMouseDown(size_t row, Vec2 local, const MouseEvent& e) {
 }
 
 bool TreeView::OnKeyDown(const KeyEvent& e) {
+    Flatten();
     TreeNode* n = selected_ >= 0 && size_t(selected_) < rows_.size() ? rows_[size_t(selected_)] : nullptr;
     switch (e.key) {
     case Key::Right:
