@@ -1410,6 +1410,25 @@ TEST(VirtualList_LargeCountScrollKeys) {
     CHECK(list->ScrollOffset() > before);
 }
 
+TEST(Table_FirstSortPreservesSelection) {
+    Fixture f;
+    for (bool ascending : {false, true}) {
+        auto* t = f.root->Add<Table>();
+        t->AddColumn("Name");
+        t->rows = {{"b"}, {"a"}};
+        t->SetSelected(0, false);
+        t->SortBy(0, ascending);
+        CHECK(t->Selected() == (ascending ? 1 : 0));
+        CHECK(t->DataRow(size_t(t->Selected())) == 0);
+        f.Frame();
+        t->SortBy(0, !ascending);
+        CHECK(t->DataRow(size_t(t->Selected())) == 0);
+        t->rows.clear();
+        t->Refresh();
+        CHECK(t->Selected() == -1);
+    }
+}
+
 TEST(Table_SortResize) {
     Fixture f({500.0f, 400.0f});
     auto* t = f.root->Add<Table>();

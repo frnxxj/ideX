@@ -129,12 +129,13 @@ void TextBox::EnsureLayout() {
     const u32 flags = (password ? 1u : 0u) | (multiline ? 2u : 0u) | (wrap ? 4u : 0u) | (passwordChar << 3);
     const TextSpacing sp = Spacing();
     if (!layoutDirty_ && width == layoutWidth_ && size == layoutSize_ && font.get() == layoutFont_ && flags == layoutFlags_ &&
-        sp == layoutSpacing_)
+        sp == layoutSpacing_ && layoutFallbackRevision_ == Font::FallbackRevision())
         return;
     layoutDirty_ = false;
     layoutFlags_ = flags;
     layoutWidth_ = width;
     layoutSize_ = size;
+    layoutFallbackRevision_ = Font::FallbackRevision();
     layoutFont_ = font.get();
     layoutSpacing_ = sp;
 

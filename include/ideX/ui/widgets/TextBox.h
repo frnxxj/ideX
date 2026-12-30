@@ -159,6 +159,7 @@ private:
     bool layoutDirty_ = true;
     float layoutWidth_ = -1.0f;
     float layoutSize_ = 0.0f;
+    u64 layoutFallbackRevision_ = 0;
     const void* layoutFont_ = nullptr;
     TextSpacing layoutSpacing_;
     u32 layoutFlags_ = 0;

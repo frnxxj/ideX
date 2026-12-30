@@ -24,6 +24,7 @@ struct Font::Impl {
     float ascentEm = 0.8f, descentEm = 0.2f, lineGapEm = 0.0f;
     bool hasKerning = false;
     u32 id = 0;  // unique id used in atlas keys
+    u64 resolvedRevision = 0;
     std::vector<FontPtr> fallbacks;
     mutable std::unordered_map<u32, u32> charToGlyph;
     mutable std::unordered_map<u32, float> advances;  // glyph index -> advance (em)

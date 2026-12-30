@@ -37,7 +37,7 @@ void Table::EnsureOrder() {
 }
 
 void Table::Refresh() {
-    int selData = selected_ >= 0 && size_t(selected_) < order_.size() ? int(order_[size_t(selected_)]) : -1;
+    const size_t selData = selected_ >= 0 ? DataRow(size_t(selected_)) : rows.size();
     order_.resize(rows.size());
     std::iota(order_.begin(), order_.end(), size_t(0));
     if (sortColumn_ >= 0 && sortColumn_ < int(columns.size())) {
@@ -55,8 +55,8 @@ void Table::Refresh() {
         if (ascending_) std::stable_sort(order_.begin(), order_.end(), less);
         else std::stable_sort(order_.begin(), order_.end(), [&](size_t a, size_t b) { return less(b, a); });
     }
-    if (selData >= 0) {
-        auto it = std::find(order_.begin(), order_.end(), size_t(selData));
+    if (selected_ >= 0) {
+        auto it = std::find(order_.begin(), order_.end(), selData);
         selected_ = it == order_.end() ? -1 : int(it - order_.begin());
     }
     Invalidate();

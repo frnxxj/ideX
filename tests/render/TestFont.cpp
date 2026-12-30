@@ -20,6 +20,26 @@ const FontPtr& TestFont() {
         return;                                                               \
     }
 
+TEST(TextLayoutFallbackChange) {
+    auto font = Font::LoadFromFile("C:/Windows/Fonts/arial.ttf");
+    auto middle = Font::LoadFromFile("C:/Windows/Fonts/consola.ttf");
+    auto emoji = Font::LoadFromFile("C:/Windows/Fonts/seguiemj.ttf");
+    if (!font || !middle || !emoji) return;
+    const char* text = "\xF0\x9F\x98\x80";
+    TextLayout cached, fresh;
+    cached.Set(font, 20, text);
+    font->AddFallback(middle);
+    CHECK(cached.Update(font, 20, text));
+    middle->AddFallback(emoji);
+    CHECK(cached.Update(font, 20, text));
+    fresh.Set(font, 20, text);
+    REQUIRE(!cached.Glyphs().empty() && !fresh.Glyphs().empty());
+    CHECK(cached.Glyphs()[0].font == fresh.Glyphs()[0].font);
+    CHECK(cached.Glyphs()[0].font == font->FindGlyph(0x1F600).font);
+    CHECK(cached.Extent().x == fresh.Extent().x);
+    CHECK(!cached.Update(font, 20, text));
+}
+
 TEST(FontLoadAndMetrics) {
     CHECK(Font::LoadFromFile("Z:/does/not/exist.ttf") == nullptr);
     CHECK(Font::LoadFromMemory({1, 2, 3, 4}) == nullptr);

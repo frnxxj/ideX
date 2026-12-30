@@ -479,4 +479,37 @@ TEST(Timeline_Nested) {
     CHECK_NEAR(y, 0.5f, 1e-4f);
 }
 
+TEST(Timeline_MultiCycleCallbacks) {
+    auto run = [](bool yoyo, bool reverse, int steps) {
+        Animator animator;
+        std::string events;
+        Timeline t;
+        t.Wait(1).Repeat(2).Yoyo(yoyo)
+            .CallAt(0, [&] { events += 'A'; })
+            .CallAt(0.5f, [&] { events += 'B'; })
+            .CallAt(1, [&] { events += 'C'; });
+        if (reverse) t.Reverse(&animator);
+        t.Play(&animator);
+        for (int i = 0; i < steps; ++i) animator.Tick(3.0f / float(steps));
+        t.Seek(0.5f);
+        return events;
+    };
+    for (int steps : {1, 12}) {
+        CHECK(run(false, false, steps) == "ABCABCABC");
+        CHECK(run(false, true, steps) == "CBACBACBA");
+        CHECK(run(true, false, steps) == "ABCBABC");
+        CHECK(run(true, true, steps) == "CBABCBA");
+    }
+}
+
+TEST(Timeline_MoveLabel) {
+    Timeline t;
+    t.Wait(1).Label("x", 1).Label("x", 3);
+    t.Seek("x");
+    CHECK(t.Duration() == 3 && t.Time() == 3);
+    t.Label("x", 0.5f).Repeat(1);
+    t.Seek("x");
+    CHECK(t.TotalDuration() == 6 && t.Time() == 0.5f);
+}
+
 int main() { return RunAllTests(); }
