@@ -26,7 +26,7 @@ namespace ideX::win32 {
 
 namespace {
 
-DWORD ToOleEffect(DropEffect e) {
+constexpr DWORD ToOleEffect(DropEffect e) {
     switch (e) {
     case DropEffect::Copy: return DROPEFFECT_COPY;
     case DropEffect::Move: return DROPEFFECT_MOVE;
@@ -35,15 +35,12 @@ DWORD ToOleEffect(DropEffect e) {
     }
 }
 
-// The effect the UI asked for, limited to what the source application allows (another allowed effect
-// when that one is not: Explorer often allows only copy or link for some locations).
-DWORD AllowedEffect(DropEffect wanted, DWORD allowed) {
-    const DWORD w = ToOleEffect(wanted);
-    if (w == DROPEFFECT_NONE || (allowed & w)) return w;
-    for (DWORD e : {DWORD(DROPEFFECT_COPY), DWORD(DROPEFFECT_MOVE), DWORD(DROPEFFECT_LINK)})
-        if (allowed & e) return e;
-    return DROPEFFECT_NONE;
+// Never report a move to the source when the target requested a copy.
+constexpr DWORD AllowedEffect(DropEffect wanted, DWORD allowed) {
+    return ToOleEffect(wanted) & allowed;
 }
+static_assert(AllowedEffect(DropEffect::Copy, DROPEFFECT_MOVE) == DROPEFFECT_NONE);
+static_assert(AllowedEffect(DropEffect::Move, DROPEFFECT_COPY | DROPEFFECT_MOVE) == DROPEFFECT_MOVE);
 
 KeyMods ModsFromKeyState(DWORD keys) {
     KeyMods m;
@@ -148,7 +145,15 @@ public:
         if (!effect) return E_INVALIDARG;
         IInputSink* sink = active_ ? Sink() : nullptr;
         const DWORD allowed = *effect;
-        *effect = sink ? AllowedEffect(sink->OnDrop(ClientDip(pt), ModsFromKeyState(keys)), allowed) : DROPEFFECT_NONE;
+        const auto pos = ClientDip(pt);
+        const auto mods = ModsFromKeyState(keys);
+        *effect = DROPEFFECT_NONE;
+        if (sink) {
+            if (AllowedEffect(sink->OnDragOver(pos, mods), allowed))
+                *effect = AllowedEffect(sink->OnDrop(pos, mods), allowed);
+            else
+                sink->OnDragLeave();
+        }
         active_ = false;
         if (helper_) {
             POINT p{pt.x, pt.y};
