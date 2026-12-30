@@ -1,4 +1,5 @@
-// backend_test: exercises dx11::Backend, dx11::SwapChain and the Win32 layer without DrawList/Renderer.
+// backend_test: exercises dx11::Backend (dx12::Backend with --dx12), dx11::SwapChain and the Win32 layer
+// without DrawList/Renderer.
 // The RenderFrame (vertices, GpuPrims, DrawCmds), the gradient LUT and an R8 "font atlas" (labels drawn
 // with GDI) are built by hand here, following the contract in include/ideX/render/RenderBackend.h.
 //
@@ -15,8 +16,13 @@
 //     [--diff diff.png]
 //   --strict-debug-layer              fail when the D3D11 debug layer reports warnings (or is missing)
 //   --scale <s>                       with --screenshot: render at this pixel scale instead of the DPI's
+//   --dx12                            with --screenshot: render through dx12::Backend into an offscreen target
+//                                     (same scene, reference image and checks; the debug layer is D3D12's)
 #include "ideX/backends/dx11/DX11Backend.h"
 #include "ideX/backends/dx11/DX11SwapChain.h"
+#if defined(IDEX_BACKEND_DX12)
+#include "ideX/backends/dx12/DX12Backend.h"
+#endif
 #include "ideX/platform/win32/Win32Platform.h"
 #include "ideX/render/Path.h"  // StrokeAlign
 
@@ -25,6 +31,9 @@
 #endif
 #include <windows.h>
 #include <d3d11.h>
+#if defined(IDEX_BACKEND_DX12)
+#include <d3d12.h>
+#endif
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -1078,6 +1087,386 @@ bool CheckStatePreserved(ID3D11Device* dev, ID3D11DeviceContext* ctx, dx11::Back
     return ok;
 }
 
+#if defined(IDEX_BACKEND_DX12)
+// ===========================================================================
+// --dx12: the same scene through dx12::Backend, rendered offscreen (no window or swap chain) into a
+// B8G8R8A8 target like the DX11 swap chain's, so it is checked against the same reference image.
+// ===========================================================================
+struct Dx12Options {
+    bool warp = false, deviceLoss = false, debugShaders = false, strictDebugLayer = false;
+    float scale = 0;
+    const char* screenshot = nullptr;
+    const char* golden = nullptr;
+    const char* diffOut = nullptr;
+    const char* embeddedOut = nullptr;
+    int tolerance = 8;
+    double maxDiffPercent = 0.5;
+};
+
+void Barrier12(ID3D12GraphicsCommandList* list, ID3D12Resource* res, D3D12_RESOURCE_STATES from,
+               D3D12_RESOURCE_STATES to) {
+    if (from == to) return;
+    D3D12_RESOURCE_BARRIER b{};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource = res;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = from;
+    b.Transition.StateAfter = to;
+    list->ResourceBarrier(1, &b);
+}
+
+// Device, queue and one command list that is submitted and waited for after every recording.
+struct Dx12Context {
+    ComPtr<ID3D12Device> device;
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;  // open between Submit() calls
+    ComPtr<ID3D12Fence> fence;
+    ComPtr<ID3D12DescriptorHeap> rtvHeap;    // for clearing the host targets
+    u64 fenceValue = 0;
+    HANDLE event = nullptr;
+
+    bool Create(bool warp) {
+        dx12::DeviceOptions o;
+        o.debugLayer = true;
+        o.forceWarp = warp;
+        if (!dx12::CreateDevice(o, &device)) return false;
+        D3D12_COMMAND_QUEUE_DESC qd{};
+        qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        D3D12_DESCRIPTOR_HEAP_DESC hd{};
+        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        hd.NumDescriptors = 1;
+        if (!event) event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        return event && SUCCEEDED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue))) &&
+               SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) &&
+               SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                                   IID_PPV_ARGS(&list))) &&
+               SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))) &&
+               SUCCEEDED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtvHeap)));
+    }
+    // Closes, submits and waits for the list; it is open again afterwards.
+    bool Submit() {
+        const HRESULT hr = list->Close();
+        if (FAILED(hr)) {
+            std::printf("command list: Close failed (0x%08X), device removed reason 0x%08X\n", (unsigned)hr,
+                        (unsigned)device->GetDeviceRemovedReason());
+            return false;
+        }
+        ID3D12CommandList* lists[] = {list.Get()};
+        queue->ExecuteCommandLists(1, lists);
+        if (FAILED(queue->Signal(fence.Get(), ++fenceValue))) return false;
+        if (fence->GetCompletedValue() < fenceValue) {
+            fence->SetEventOnCompletion(fenceValue, event);
+            WaitForSingleObject(event, INFINITE);
+        }
+        const HRESULT removed = device->GetDeviceRemovedReason();
+        if (FAILED(removed)) {
+            std::printf("device removed (0x%08X)\n", (unsigned)removed);
+            return false;
+        }
+        return SUCCEEDED(allocator->Reset()) && SUCCEEDED(list->Reset(allocator.Get(), nullptr));
+    }
+    void ReleaseAllButDevice() {
+        list.Reset();
+        allocator.Reset();
+        fence.Reset();
+        rtvHeap.Reset();
+        queue.Reset();
+    }
+};
+
+ComPtr<ID3D12Resource> CreateTarget12(ID3D12Device* device, int w, int h, DXGI_FORMAT format, UINT samples,
+                                      D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear) {
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC d{};
+    d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    d.Width = (UINT64)w;
+    d.Height = (UINT)h;
+    d.DepthOrArraySize = 1;
+    d.MipLevels = 1;
+    d.Format = format;
+    d.SampleDesc.Count = samples;
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    ComPtr<ID3D12Resource> res;
+    device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, state, clear, IID_PPV_ARGS(&res));
+    return res;
+}
+
+// Reads a texture that is in `state` (resolved with `resolveFormat` first when multisampled) as tightly
+// packed 4-byte texels; it is back in `state` afterwards.
+bool Read12(Dx12Context& c, ID3D12Resource* tex, D3D12_RESOURCE_STATES state, DXGI_FORMAT resolveFormat, Pixels& out) {
+    D3D12_RESOURCE_DESC desc = tex->GetDesc();
+    ID3D12Resource* src = tex;
+    ComPtr<ID3D12Resource> resolved;
+    if (desc.SampleDesc.Count > 1) {
+        resolved = CreateTarget12(c.device.Get(), (int)desc.Width, (int)desc.Height, desc.Format, 1,
+                                  D3D12_RESOURCE_STATE_RESOLVE_DEST, nullptr);
+        if (!resolved) return false;
+        Barrier12(c.list.Get(), tex, state, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+        c.list->ResolveSubresource(resolved.Get(), 0, tex, 0, resolveFormat);
+        Barrier12(c.list.Get(), tex, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, state);
+        Barrier12(c.list.Get(), resolved.Get(), D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        src = resolved.Get();
+        desc = resolved->GetDesc();  // single-sampled (also the alignment)
+    } else {
+        Barrier12(c.list.Get(), tex, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    }
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+    UINT64 total = 0;
+    c.device->GetCopyableFootprints(&desc, 0, 1, 0, &fp, nullptr, nullptr, &total);
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = total;
+    bd.Height = 1;
+    bd.DepthOrArraySize = 1;
+    bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> buffer;
+    if (FAILED(c.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                 nullptr, IID_PPV_ARGS(&buffer))))
+        return false;
+    D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+    to.pResource = buffer.Get();
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = fp;
+    from.pResource = src;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    c.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    if (src == tex) Barrier12(c.list.Get(), tex, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
+    if (!c.Submit()) return false;
+    void* mapped = nullptr;
+    if (FAILED(buffer->Map(0, nullptr, &mapped))) return false;
+    out.w = (int)desc.Width;
+    out.h = (int)desc.Height;
+    out.data.resize(size_t(out.w) * out.h * 4);
+    for (int y = 0; y < out.h; ++y)
+        std::memcpy(&out.data[size_t(y) * out.w * 4], (const u8*)mapped + fp.Offset + size_t(y) * fp.Footprint.RowPitch,
+                    size_t(out.w) * 4);
+    buffer->Unmap(0, nullptr);
+    return true;
+}
+
+int DumpDebugMessages12(ID3D12Device* device) {
+    ComPtr<ID3D12InfoQueue> q;
+    if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&q)))) return -1;
+    UINT64 n = q->GetNumStoredMessages();
+    int shown = 0;
+    for (UINT64 i = 0; i < n; ++i) {
+        SIZE_T len = 0;
+        q->GetMessage(i, nullptr, &len);
+        std::vector<char> buf(len);
+        auto* msg = reinterpret_cast<D3D12_MESSAGE*>(buf.data());
+        if (SUCCEEDED(q->GetMessage(i, msg, &len)) && msg->Severity <= D3D12_MESSAGE_SEVERITY_WARNING) {
+            std::printf("D3D12: %.*s\n", (int)msg->DescriptionByteLength, msg->pDescription);
+            ++shown;
+        }
+    }
+    q->ClearStoredMessages();
+    return shown;
+}
+
+int RunDx12(const Dx12Options& o) {
+    if (!o.screenshot) {
+        std::printf("--dx12 renders offscreen: use it with --screenshot\n");
+        return 1;
+    }
+    Dx12Context ctx;
+    if (!ctx.Create(o.warp)) {
+        std::printf("no D3D12 device\n");
+        return 1;
+    }
+    dx12::BackendOptions bo;
+    bo.debugShaders = o.debugShaders;
+    dx12::Backend backend(ctx.device.Get(), ctx.queue.Get(), bo);
+    if (!backend.IsValid()) {
+        std::printf("backend failed\n");
+        return 1;
+    }
+    std::printf("backend: %s\n", backend.Name());
+    int warnings = 0;  // debug-layer messages of devices released during the run
+
+    const float scale = o.scale > 0 ? o.scale : 1.0f;
+    const int w = (int)std::lround(1280 * scale), h = (int)std::lround(900 * scale);
+    const std::vector<u8> lutPixels = BuildLut();
+    TexturePtr lut = backend.CreateTexture({256, 256, TextureFormat::RGBA8}, lutPixels.data(), 256 * 4);
+    LabelAtlas labels;
+    labels.Build(scale, AllLabels());
+    TexturePtr atlas = backend.CreateTexture({LabelAtlas::kSize, LabelAtlas::kSize, TextureFormat::R8, true}, nullptr, 0);
+    backend.UpdateTexture(atlas.get(), 0, 0, LabelAtlas::kSize, LabelAtlas::kSize, labels.Pixels().data(),
+                          LabelAtlas::kSize);
+    const std::vector<u8> imagePixels = BuildImage(256);
+    // Exercise owner-managed recovery as used by Renderer for ideX::Texture.
+    TexturePtr image = backend.CreateTexture({256, 256, TextureFormat::RGBA8, false, false}, imagePixels.data(), 256 * 4);
+    const std::vector<u8> iconPixels = BuildIcon(256);
+    TexturePtr icon = backend.CreateTexture({256, 256, TextureFormat::RGBA8}, iconPixels.data(), 256 * 4);
+    const std::vector<u8> dotPixels = BuildIcon(8);
+    TexturePtr dot = backend.CreateTexture({8, 8, TextureFormat::RGBA8}, dotPixels.data(), 8 * 4);
+    Scene scene;
+    scene.atlas = &labels;
+    scene.imageTexture = image.get();
+    scene.iconTexture = icon.get();
+    scene.dotTexture = dot.get();
+
+    const Color background = Color::Hex(0x0B1020);
+    D3D12_CLEAR_VALUE clear{};  // matches the frame's clear (no "mismatching clear value" warnings)
+    clear.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    clear.Color[0] = background.r, clear.Color[1] = background.g, clear.Color[2] = background.b, clear.Color[3] = 1;
+    ComPtr<ID3D12Resource> target =
+        CreateTarget12(ctx.device.Get(), w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D12_RESOURCE_STATE_RENDER_TARGET, &clear);
+    if (!target) return 1;
+
+    auto execute = [&](ID3D12Resource* rt, DXGI_FORMAT view, D3D12_RESOURCE_STATES state, const RenderFrame& f) {
+        backend.BeginFrame();
+        backend.SetCommandList(ctx.list.Get());
+        backend.SetRenderTarget(rt, f.targetWidth, f.targetHeight, view, (u32)state);
+        backend.Execute(f);
+        return ctx.Submit();
+    };
+    auto render = [&](float time) {
+        scene.Reset(scale);
+        BuildScene(scene, time, {-1, -1}, Vec2((float)w, (float)h) / scale);
+        return execute(target.Get(), DXGI_FORMAT_UNKNOWN, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                       scene.Frame(w, h, atlas.get(), lut.get(), background));
+    };
+
+    // Fixed time, a few frames so every path runs more than once (and the frames in flight rotate).
+    bool ok = true;
+    for (int i = 0; i < 3; ++i) ok &= render(1.0f);
+    Pixels actual;
+    ok = ok && Read12(ctx, target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, DXGI_FORMAT_UNKNOWN, actual) &&
+         SavePng(win32::Utf8ToWide(o.screenshot).c_str(), actual.w, actual.h, actual.data.data(), UINT(actual.w * 4), Crop{});
+    const auto& st = backend.LastStats();
+    std::printf("screenshot %s: %s (%dx%d), draws %u, blur passes %u, layers %u, backdrops %u, uploads %u, "
+                "layer textures %.1f MB\n",
+                o.screenshot, ok ? "saved" : "FAILED", w, h, st.drawCalls, st.blurPasses, st.layers, st.backdrops,
+                st.uploads, double(st.layerTextureBytes) / (1024.0 * 1024.0));
+
+    bool compareOk = true;
+    if (o.golden) {
+        Pixels expected;
+        const bool loaded = ok && LoadPng(win32::Utf8ToWide(o.golden).c_str(), expected);
+        const ImageDiff d = loaded ? Compare(expected, actual, o.tolerance) : ImageDiff{255, size_t(-1)};
+        const double percent = loaded ? 100.0 * double(d.differing) / double(std::max(actual.w * actual.h, 1)) : 100.0;
+        compareOk = loaded && expected.w == actual.w && expected.h == actual.h && percent <= o.maxDiffPercent;
+        std::printf("compare with %s: %s (max diff %d, %.3f%% texels > %d, allowed %.3f%%)\n", o.golden,
+                    !loaded ? "could not load" : compareOk ? "OK" : "FAILED", d.maxDiff, percent, o.tolerance,
+                    o.maxDiffPercent);
+        if (!compareOk && loaded && o.diffOut) {
+            const Pixels diff = DiffImage(expected, actual);
+            SavePng(win32::Utf8ToWide(o.diffOut).c_str(), diff.w, diff.h, diff.data.data(), UINT(diff.w * 4), Crop{});
+        }
+    }
+
+    // Embedded mode: host targets in other formats and states, drawn over existing contents. sRGB views
+    // of typeless resources go through a UNORM view; typed _SRGB resources through an intermediate target.
+    // Both must store the same bytes (MSAA resolves average differently in sRGB, so edges get a tolerance).
+    scene.Reset(scale);
+    BuildScene(scene, 1.0f, {-1, -1}, Vec2(1280, 900));
+    RenderFrame frame = scene.Frame(1280, 900, atlas.get(), lut.get(), Colors::Black);
+    frame.clear = false;
+    struct Host12 {
+        const char* name;
+        DXGI_FORMAT resourceFormat, viewFormat;
+        UINT samples;
+        D3D12_RESOURCE_STATES state;  // the state the host keeps it in
+        const wchar_t* file;
+    };
+    const Host12 hosts[] = {
+        {"typeless + sRGB view, COMMON state", DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 1,
+         D3D12_RESOURCE_STATE_COMMON, L"dx12_embedded_typeless.png"},
+        {"4x MSAA, typeless + sRGB view", DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4,
+         D3D12_RESOURCE_STATE_RENDER_TARGET, L"dx12_embedded_msaa.png"},
+        {"typed sRGB, PIXEL_SHADER_RESOURCE state", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 1,
+         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, L"dx12_embedded_srgb.png"},
+        {"4x MSAA, typed sRGB", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4,
+         D3D12_RESOURCE_STATE_RENDER_TARGET, L"dx12_embedded_srgb_msaa.png"},
+    };
+    Pixels hostPixels[4];
+    bool embeddedOk = ok;
+    for (int i = 0; i < 4 && embeddedOk; ++i) {
+        const Host12& host = hosts[i];
+        D3D12_CLEAR_VALUE hostClear{};
+        hostClear.Format = host.viewFormat;
+        hostClear.Color[0] = 0.2f, hostClear.Color[1] = 0.3f, hostClear.Color[2] = 0.4f, hostClear.Color[3] = 1.0f;
+        ComPtr<ID3D12Resource> tex = CreateTarget12(ctx.device.Get(), 1280, 900, host.resourceFormat, host.samples,
+                                                    D3D12_RESOURCE_STATE_RENDER_TARGET, &hostClear);
+        bool done = tex != nullptr;
+        if (done) {
+            D3D12_RENDER_TARGET_VIEW_DESC rv{};
+            rv.Format = host.viewFormat;
+            rv.ViewDimension = host.samples > 1 ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = ctx.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+            ctx.device->CreateRenderTargetView(tex.Get(), &rv, rtv);
+            ctx.list->ClearRenderTargetView(rtv, hostClear.Color, 0, nullptr);
+            Barrier12(ctx.list.Get(), tex.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, host.state);
+            const DXGI_FORMAT resolveFormat = host.resourceFormat == DXGI_FORMAT_R8G8B8A8_TYPELESS
+                                                  ? DXGI_FORMAT_R8G8B8A8_UNORM
+                                                  : host.resourceFormat;
+            done = execute(tex.Get(), host.viewFormat, host.state, frame) &&
+                   Read12(ctx, tex.Get(), host.state, resolveFormat, hostPixels[i]);
+            if (done && o.embeddedOut)
+                SavePng((win32::Utf8ToWide(o.embeddedOut) + L"/" + host.file).c_str(), 1280, 900,
+                        hostPixels[i].data.data(), 1280 * 4, Crop{}, true);
+        }
+        std::printf("embedded, %s host target: %s", host.name, done ? "rendered" : "FAILED");
+        embeddedOk &= done;
+        if (done && i >= 2) {  // typed sRGB vs. the typeless reference with the same sample count
+            const bool msaa = host.samples > 1;
+            const ImageDiff d = Compare(hostPixels[i - 2], hostPixels[i], msaa ? 8 : 1);
+            const bool same = d.differing <= (msaa ? hostPixels[i].data.size() / 4 / 100 : 0);
+            std::printf(", matches the typeless reference %s (max diff %d, %zu texels > %d)", same ? "OK" : "FAILED",
+                        d.maxDiff, d.differing, msaa ? 8 : 1);
+            embeddedOk &= same;
+        }
+        std::printf("\n");
+    }
+
+    bool lossOk = true;
+    if (o.deviceLoss) {
+        // Simulated device loss: everything ideX made goes with the old device, a new device is created, and
+        // the same frame must come out identical. The owner restores the atlas and image.
+        // The backend restores the LUT, icon and dot from retained CPU copies.
+        Pixels before, after;
+        lossOk = render(1.0f) && Read12(ctx, target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, DXGI_FORMAT_UNKNOWN, before);
+        backend.InvalidateDeviceObjects();
+        warnings += std::max(DumpDebugMessages12(ctx.device.Get()), 0);
+        target.Reset();
+        ctx.ReleaseAllButDevice();
+        const ULONG refs = ctx.device.Detach()->Release();  // 0: nothing keeps the old device alive
+        lossOk = lossOk && ctx.Create(o.warp);
+        if (lossOk) {
+            target = CreateTarget12(ctx.device.Get(), w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 1,
+                                    D3D12_RESOURCE_STATE_RENDER_TARGET, &clear);
+            lossOk = target && backend.CreateDeviceObjects(ctx.device.Get(), ctx.queue.Get());
+        }
+        if (lossOk) {
+            backend.UpdateTexture(image.get(), 0, 0, 256, 256, imagePixels.data(), 256 * 4);
+            backend.UpdateTexture(atlas.get(), 0, 0, LabelAtlas::kSize, LabelAtlas::kSize, labels.Pixels().data(),
+                                  LabelAtlas::kSize);
+            lossOk = render(1.0f) &&
+                     Read12(ctx, target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, DXGI_FORMAT_UNKNOWN, after);
+        }
+        const ImageDiff d = Compare(before, after, 0);
+        lossOk = lossOk && refs == 0 && d.differing == 0;
+        std::printf("device loss: old device references left after invalidation: %lu, frame on the new device: %s "
+                    "(max diff %d, %zu texels differ)\n",
+                    refs, lossOk ? "identical" : "FAILED", d.maxDiff, d.differing);
+    }
+    const int last = DumpDebugMessages12(ctx.device.Get());
+    if (last > 0) warnings += last;
+    std::printf("D3D12 debug layer: %s\n", last < 0 ? "not available" : warnings == 0 ? "no warnings" : "see above");
+    if (o.strictDebugLayer && (last < 0 || warnings != 0)) {
+        std::printf("--strict-debug-layer: %s\n", last < 0 ? "the debug layer is not installed" : "FAILED");
+        return 3;
+    }
+    return ok && lossOk && embeddedOk && compareOk ? 0 : 2;
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1092,6 +1481,7 @@ int main(int argc, char** argv) {
     int tolerance = 8;              // per-channel difference that still counts as equal
     double maxDiffPercent = 0.5;    // share of texels allowed beyond the tolerance
     bool strictDebugLayer = false;  // debug-layer warnings fail the run
+    bool useDx12 = false;           // render through dx12::Backend (offscreen)
     float scaleOverride = 0;
     std::vector<std::pair<Crop, std::string>> zooms;
     for (int i = 1; i < argc; ++i) {
@@ -1113,6 +1503,28 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--max-diff-percent") && i + 1 < argc) maxDiffPercent = std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--diff") && i + 1 < argc) diffOut = argv[++i];
         else if (!std::strcmp(argv[i], "--strict-debug-layer")) strictDebugLayer = true;
+        else if (!std::strcmp(argv[i], "--dx12")) useDx12 = true;
+    }
+    if (useDx12) {
+#if defined(IDEX_BACKEND_DX12)
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // WIC (PNG files)
+        Dx12Options o;
+        o.warp = warp;
+        o.deviceLoss = deviceLossTest;
+        o.debugShaders = debugShaders;
+        o.strictDebugLayer = strictDebugLayer;
+        o.scale = scaleOverride;
+        o.screenshot = screenshot;
+        o.golden = golden;
+        o.diffOut = diffOut;
+        o.embeddedOut = embeddedOut;
+        o.tolerance = tolerance;
+        o.maxDiffPercent = maxDiffPercent;
+        return RunDx12(o);
+#else
+        std::printf("built without IDEX_BACKEND_DX12\n");
+        return 1;
+#endif
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 

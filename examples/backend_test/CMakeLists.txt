@@ -1,4 +1,5 @@
-# Backend test scene: drives dx11::Backend with a hand-built RenderFrame (no DrawList / Renderer needed).
+# Backend test scene: drives dx11::Backend (and with --dx12 dx12::Backend) with a hand-built RenderFrame
+# (no DrawList / Renderer needed).
 add_executable(backend_test main.cpp)
 target_link_libraries(backend_test PRIVATE ideX windowscodecs)
 if(MSVC)
@@ -19,4 +20,16 @@ if(IDEX_BUILD_TESTS)
                      --diff ${CMAKE_CURRENT_BINARY_DIR}/backend_test_warp_diff.png
                      --embedded-out ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(backend_test_warp PROPERTIES LABELS gpu TIMEOUT 300)
+endif()
+
+# The same scene through dx12::Backend (offscreen, WARP) against the same reference image, plus the DX12
+# embedded-mode host targets (typeless, MSAA, typed sRGB, other resource states) and the device loss.
+if(IDEX_BUILD_TESTS AND IDEX_BACKEND_DX12)
+    add_test(NAME backend_test_dx12_warp
+             COMMAND backend_test --dx12 --warp --scale 1 --device-loss
+                     --screenshot ${CMAKE_CURRENT_BINARY_DIR}/backend_test_dx12_warp.png
+                     --compare ${CMAKE_CURRENT_SOURCE_DIR}/golden/backend_test_warp.png
+                     --diff ${CMAKE_CURRENT_BINARY_DIR}/backend_test_dx12_warp_diff.png
+                     --embedded-out ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(backend_test_dx12_warp PROPERTIES LABELS gpu TIMEOUT 300)
 endif()

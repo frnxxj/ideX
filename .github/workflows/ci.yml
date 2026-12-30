@@ -2,7 +2,7 @@
 #
 # Note: this repository is private. Private repositories get a limited number of free GitHub Actions
 # minutes per month, and Windows runners count double, so this workflow cancels superseded runs and
-# keeps the matrix small. Rendering tests use WARP (the D3D11 software rasterizer): no GPU needed.
+# keeps the matrix small. Rendering tests use WARP (the D3D11 / D3D12 software rasterizer): no GPU needed.
 name: CI
 
 on:
@@ -53,8 +53,12 @@ jobs:
 
   # The drop-in build: the unity files compiled directly with cl, no CMake, no defines, no linker settings.
   dropin:
-    name: Drop-in files with cl /W4
+    name: Drop-in files with cl /W4 (${{ matrix.arch }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
     steps:
       - uses: actions/checkout@v4
 
@@ -62,34 +66,45 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
-          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          mkdir out
+          call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.arch }} || exit /b 1
+          mkdir out out\dx11 out\dx12
           rem /GR- /we4541: the library must not need RTTI (issue #1); games often compile without it.
-          cl /nologo /c /std:c++20 /EHsc /GR- /we4541 /W4 /WX /permissive- /Iinclude /Ithird_party\freetype\include /Foout\ src\ideX.cpp src\ideX_harfbuzz.cpp src\ideX_win32.cpp src\ideX_dx11.cpp src\ideX_app.cpp examples\dropin_dx11\main.cpp || exit /b 1
+          set FLAGS=/nologo /c /std:c++20 /EHsc /GR- /we4541 /W4 /WX /permissive- /Iinclude /Ithird_party\freetype\include
+          cl %FLAGS% /Foout\ src\ideX.cpp src\ideX_harfbuzz.cpp src\ideX_win32.cpp src\ideX_dx11.cpp src\ideX_dx12.cpp src\ideX_app.cpp || exit /b 1
+          cl %FLAGS% /Foout\dx11\ examples\dropin_dx11\main.cpp || exit /b 1
+          cl %FLAGS% /Foout\dx12\ examples\dropin_dx12\main.cpp || exit /b 1
           cl /nologo /c /Ithird_party\freetype\include /Foout\ src\ideX_freetype.c || exit /b 1
-          link /nologo /out:out\dropin_dx11.exe out\main.obj out\ideX.obj out\ideX_harfbuzz.obj out\ideX_win32.obj out\ideX_dx11.obj out\ideX_freetype.obj || exit /b 1
+          link /nologo /out:out\dropin_dx11.exe out\dx11\main.obj out\ideX.obj out\ideX_harfbuzz.obj out\ideX_win32.obj out\ideX_dx11.obj out\ideX_freetype.obj || exit /b 1
+          link /nologo /out:out\dropin_dx12.exe out\dx12\main.obj out\ideX.obj out\ideX_harfbuzz.obj out\ideX_win32.obj out\ideX_dx12.obj out\ideX_freetype.obj || exit /b 1
 
-      - name: Smoke run (WARP, simulated device loss)
+      - name: Smoke run D3D11 (WARP, simulated device loss)
         run: out\dropin_dx11.exe --frames 120 --warp --simulate-device-loss 60 --screenshot out\dropin_dx11.png
 
-      - name: Upload screenshot
+      - name: Smoke run D3D12 (WARP, simulated device loss)
+        run: out\dropin_dx12.exe --frames 120 --warp --simulate-device-loss 60 --screenshot out\dropin_dx12.png
+
+      - name: Smoke run D3D12 with the application's descriptor heap
+        run: out\dropin_dx12.exe --frames 120 --warp --simulate-device-loss 60 --host-heap
+
+      - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dropin-screenshot
-          path: out/dropin_dx11.png
+          name: dropin-screenshots-${{ matrix.arch }}
+          path: out/*.png
           if-no-files-found: ignore
 
-  # The D3D11 debug layer is an optional Windows feature (not installed on runners by default). Installing
-  # it can take a few minutes and may be unavailable on some images, so this job does not block the others.
+  # The D3D11 / D3D12 debug layers are an optional Windows feature (not installed on runners by default).
+  # Installing them can take a few minutes and may be unavailable on some images, so this job does not block
+  # the others.
   debug-layer:
-    name: D3D11 debug layer (WARP)
+    name: D3D11 / D3D12 debug layers (WARP)
     runs-on: windows-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Graphics Tools (D3D11 SDK layers)
+      - name: Install Graphics Tools (D3D11 / D3D12 SDK layers)
         shell: pwsh
         run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
 
@@ -100,3 +115,7 @@ jobs:
 
       - name: backend_test with the debug layer
         run: build\examples\backend_test\Debug\backend_test.exe --warp --scale 1 --device-loss --strict-debug-layer --screenshot build\debug_layer.png
+
+      - name: backend_test --dx12 with the D3D12 debug layer
+        if: always()
+        run: build\examples\backend_test\Debug\backend_test.exe --dx12 --warp --scale 1 --device-loss --strict-debug-layer --screenshot build\debug_layer_dx12.png

@@ -4,9 +4,9 @@ A C++20 framework for 2D rendering and UI. It is as convenient as Dear ImGui but
 retained widget tree, Figma-level drawing (gradients, background blur, shadows, noise, arbitrary
 paths) and an engine for smooth animations.
 
-The first target is **Direct3D 11 + Win32**. The core is platform-independent: rendering goes
-through the `IRenderBackend` contract, so DX12, Vulkan, OpenGL, Linux and macOS can be added as new
-backends without touching UI code.
+The first target is **Win32 with Direct3D 11 or Direct3D 12**. The core is platform-independent: rendering
+goes through the `IRenderBackend` contract (the DX12 backend proved it: it needed no change to the contract
+or to UI code), so Vulkan, OpenGL, Linux and macOS can be added as new backends the same way.
 
 Documentation: this README (building, integration, examples), the [API overview](docs/API.md) (every
 module and where its reference header is) and the [changelog](CHANGELOG.md).
@@ -24,7 +24,7 @@ module and where its reference header is) and the [changelog](CHANGELOG.md).
 - **Text.** HarfBuzz shaping (ligatures, GPOS kerning, marks, Arabic / Hebrew / Indic scripts), bidirectional text, COLR color emoji, FreeType rasterization into a shared glyph atlas with LRU eviction, subpixel positioning, word wrapping and ellipsis, Figma-style line height / letter spacing / paragraph spacing, fallback fonts, cached layouts (`TextLayout`).
 - **Animation.** Analytically solved springs (stable at any dt), easing and cubic-bezier curves, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
 - **UI.** Widget tree, flex layout, themes, tooltips, popups, modal dialogs, focus with Tab and arrow-key (spatial) navigation, UI Automation for screen readers on Windows, group opacity (fading containers composite as one layer), drag and drop (between widgets, and files / text from Explorer and other apps), RTTI-free type queries (works with `/GR-`). Widgets: Panel, Label, Button, Checkbox, Toggle, RadioButton / RadioGroup, Slider, NumberBox (numeric input, drag value, spin box), ProgressBar, Spinner, TextBox (single / multi-line, undo / redo, password, IME composition), ScrollView, ComboBox, Tabs, Window, Dialog, MenuBar / Menu / context menus, ColorPicker (eyedropper, HEX / RGB / HSL / HSV / OKLCH, copy / paste menu), TreeView, Table (resizable, sortable columns), VirtualList (millions of rows), Splitter, Image, SvgIcon, Separator. Docking is not implemented yet.
-- **Two DX11 modes.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` on top of their frame (overlay). In embedded mode the D3D11 state is saved and restored.
+- **Direct3D 11 and Direct3D 12.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` / `ID3D12Device` on top of their frame (overlay). In embedded D3D11 mode the pipeline state is saved and restored; the D3D12 backend records into the host's command list with frames in flight, upload rings and its own (or the host's) descriptor heap. Both run the same precompiled shaders and produce the same pixels.
 - **Low resource use.** Nothing is rendered while nothing changes. Animations run on vsync through a waitable swap chain.
 
 ## Adding ideX to your project
@@ -44,13 +44,15 @@ premake, Makefile, anything):
 | `src/ideX_harfbuzz.cpp` | HarfBuzz text shaping (single-file amalgamation) |
 | `src/ideX_win32.cpp` | Win32 platform layer + `ImplWin32_*` |
 | `src/ideX_dx11.cpp` | Direct3D 11 renderer + `ImplDX11_*` |
+| `src/ideX_dx12.cpp` | Direct3D 12 renderer + `ImplDX12_*` (uses the shaders in `src/backends/dx11/shaders`) |
 | `src/ideX_app.cpp` | optional: `ideX::Application` (ready-made window + device) |
 
 Include directories: `ideX/include` and `ideX/third_party/freetype/include`. Language standard: C++20.
 No defines and no linker settings are needed: the system libraries are linked with `#pragma comment(lib, ...)`.
 The DX11 shaders are compiled ahead of time (the bytecode is committed in
-`src/backends/dx11/shaders/dx11_shaders_bytecode.inl`), so no shader compiler or `d3dcompiler_47.dll` is needed.
-`examples/dropin_dx11` is built exactly this way.
+`src/backends/dx11/shaders/dx11_shaders_bytecode.inl`; the DX12 backend runs the same shader model 5.0
+bytecode), so no shader compiler or `d3dcompiler_47.dll` is needed. `examples/dropin_dx11` and
+`examples/dropin_dx12` are built exactly this way. Add only the backend files you use.
 
 ### Option 2: CMake
 
@@ -75,19 +77,20 @@ ctest --test-dir build -C Release
 
 Besides the unit tests, ctest checks that the drop-in unity files list every source file, that the committed
 shader bytecode matches the `.hlsl` files, and (label `gpu`, on the WARP software rasterizer) that
-`backend_test` matches the reference image `examples/backend_test/golden/backend_test_warp.png` and that
-`dropin_dx11` runs. `ctest -LE gpu` skips the ones that open a window. After an intended visual change,
+`backend_test` matches the reference image `examples/backend_test/golden/backend_test_warp.png` (rendered
+through D3D11 and, with `--dx12`, through D3D12) and that `dropin_dx11` / `dropin_dx12` run. `ctest -LE gpu` skips the ones that open a window. After an intended visual change,
 regenerate the reference with `backend_test --warp --scale 1 --screenshot examples/backend_test/golden/backend_test_warp.png`.
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all of this for x64 and x86,
-Debug and Release, compiles the drop-in files directly with `cl /W4 /WX`, and runs `backend_test` under the
-D3D11 debug layer.
+Debug and Release, compiles the drop-in files directly with `cl /W4 /WX` (x64 and x86), and runs `backend_test` under the
+D3D11 and D3D12 debug layers.
 
 Examples after the build:
 
 - `build/examples/demo/Release/ideX_demo.exe`: a showcase of widgets, DrawList, effects, animations and SVG (`--tab <n>` opens a page, `--screenshot <file.png>` saves a rendered frame and quits, `--novsync` uncaps the frame rate).
-- `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG, `--warp` renders with the WARP software rasterizer, `--device-loss` (with `--screenshot`) recreates the device and checks that the frame comes out the same, `--embedded-out dir` also saves the embedded-mode host targets (typeless, MSAA, typed sRGB) there.
+- `build/examples/backend_test/Release/backend_test.exe`: every primitive and effect without UI. `--screenshot file.png` saves a frame as PNG, `--warp` renders with the WARP software rasterizer, `--device-loss` (with `--screenshot`) recreates the device and checks that the frame comes out the same, `--embedded-out dir` also saves the embedded-mode host targets (typeless, MSAA, typed sRGB) there. `--dx12` (with `--screenshot`) renders the same checks through the Direct3D 12 backend into an offscreen target.
 - `build/examples/dropin_dx11/Release/dropin_dx11.exe`: a plain Win32 + D3D11 app with ideX added through the ImGui-style backends (`--frames N`, `--warp`, `--simulate-device-loss N`, `--screenshot file.png`).
+- `build/examples/dropin_dx12/Release/dropin_dx12.exe`: the same as a plain Win32 + D3D12 app (frames in flight, its own command list; `--host-heap` gives ideX a range of the app's descriptor heap).
 
 ## Quick start
 
@@ -368,8 +371,8 @@ A rectangle's look, like a Figma frame, is described with `BoxStyle` (`widget->s
 
 ## Embedding into an existing application (ImGui-style backends)
 
-If your app or game already has a window and a D3D11 device, add ideX the same way you would add
-Dear ImGui. The full program is in [`examples/dropin_dx11/main.cpp`](examples/dropin_dx11/main.cpp).
+If your app or game already has a window and a D3D11 device (D3D12: see below), add ideX the same way you
+would add Dear ImGui. The full program is in [`examples/dropin_dx11/main.cpp`](examples/dropin_dx11/main.cpp).
 
 ```cpp
 #include <ideX/ideX.h>
@@ -412,8 +415,43 @@ ideX::DestroyContext();
   made with `ImplDX11_CreateTexture` survive; wrapped views are yours, wrap the new ones again.
   `dropin_dx11 --simulate-device-loss 60` shows the sequence. `ideX::Application` does all of this by itself.
 
+### Direct3D 12
+
+With a D3D12 renderer the setup is the same, with `ideX_impl_dx12.h` instead (full program:
+[`examples/dropin_dx12/main.cpp`](examples/dropin_dx12/main.cpp)). ideX records into your command list,
+on top of what you have recorded into the back buffer:
+
+```cpp
+#include <ideX/impl/ideX_impl_dx12.h>
+
+// Setup: frames in flight and the format of your back-buffer views, as for ImGui's DX12 backend. The queue
+// is optional; with it ideX fences its own per-frame memory instead of relying on your frame fences.
+ideX::ImplDX12_Init(device, kFramesInFlight, DXGI_FORMAT_R8G8B8A8_UNORM, commandQueue);
+
+// Every frame, after waiting for the frame context's fence as usual
+ideX::ImplDX12_NewFrame();
+ideX::ImplWin32_NewFrame();
+ideX::NewFrame();
+ideX::Render();
+// ... reset your allocator / command list, PRESENT -> RENDER_TARGET barrier, your own rendering ...
+ideX::ImplDX12_RenderDrawData(ideX::GetDrawData(), commandList, backBuffer);   // back buffer in RENDER_TARGET
+// ... RENDER_TARGET -> PRESENT barrier, Close, ExecuteCommandLists, Present ...
+```
+
+- `ImplDX12_RenderDrawData` leaves its root signature, pipeline state, descriptor heap, viewport and render
+  target bound: set your own again if you record more after it. The back buffer is left in the state you
+  pass (`RENDER_TARGET` by default).
+- Texture uploads (font atlas, `ImplDX12_CreateTexture` images) are recorded at the start of the next
+  `ImplDX12_RenderDrawData` into the same command list: no extra queue or command list.
+- Descriptors: by default ideX uses shader-visible heaps of its own. If your app must keep its own heap bound,
+  give ideX a range of it with `ImplDX12_InitInfo::srvDescriptorHeap / srvDescriptorFirst / srvDescriptorCount`
+  (`dropin_dx12 --host-heap`).
+- Device loss works as with D3D11: `ImplDX12_InvalidateDeviceObjects()`, recreate the device, queue and swap
+  chain, `ImplDX12_CreateDeviceObjects(newDevice, newQueue)`.
+
 For full control you can also use the lower-level pieces directly: `ideX::ui::Context`,
-`ideX::Renderer` and `ideX::dx11::Backend` (see `src/impl/` for how the backends combine them).
+`ideX::Renderer` and `ideX::dx11::Backend` / `ideX::dx12::Backend` (see `src/impl/` for how the backends
+combine them).
 
 ## Layout
 
@@ -423,16 +461,17 @@ include/ideX/
   render/      DrawList, Paint, Path, Font, Renderer, RenderBackend (the backend contract)
   anim/        Easing, Spring, Animated, Tween, Keyframes, Timeline
   ui/          Widget, Layout, Context, Theme, Style (BoxStyle), widgets/*
-  backends/    dx11/  (Backend, SwapChain)
+  backends/    dx11/  (Backend, SwapChain), dx12/ (Backend)
   platform/    win32/ (window, input, DPI, fonts)
-  impl/        ImGui-style backends: ideX_impl_win32.h, ideX_impl_dx11.h
+  impl/        ImGui-style backends: ideX_impl_win32.h, ideX_impl_dx11.h, ideX_impl_dx12.h
   app/         Application: window + device + renderer + UI in one object
   Integration.h  CreateContext / NewFrame / Render / GetDrawData / GetIO
-src/           implementation; HLSL shaders in src/backends/dx11/shaders (CMake recompiles them with
-               the Windows SDK's fxc.exe into the committed .inl files when a .hlsl changes)
+src/           implementation; HLSL shaders in src/backends/dx11/shaders, shared by DX11 and DX12 (CMake
+               recompiles them with the Windows SDK's fxc.exe into the committed .inl files when a .hlsl
+               changes)
   ideX*.cpp, ideX_freetype.c   drop-in build files (one per module, ideX_harfbuzz.cpp = HarfBuzz)
 third_party/   freetype (subset), harfbuzz (amalgamation), earcut, nanosvg, with their licenses
-examples/      demo, backend_test, dropin_dx11
+examples/      demo, backend_test, dropin_dx11, dropin_dx12
 tests/         render, anim (+ ui)
 ```
 
@@ -449,7 +488,7 @@ The project is at an early stage, and the API may still change. Known limitation
   ideX), and ties glyphs to the monitor's pixel layout; grayscale with subpixel positioning is what GPU
   UI toolkits generally use.
 - Threading: ideX is single-threaded. Use contexts, widgets, fonts, DrawLists and Renderers from one thread.
-- The ImGui-style backends (`ImplWin32` / `ImplDX11`) drive one window. For several windows use one
+- The ImGui-style backends (`ImplWin32` / `ImplDX11` / `ImplDX12`) drive one window. For several windows use one
   `ui::Context` and one `Renderer` per window (they share the glyph atlas).
 - Images are decoded with WIC, which exists only on Windows (other platforms will need their own decoder;
   `ImageData::FromPixels` works everywhere). Animated GIFs show their first frame; ICC color profiles are

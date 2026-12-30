@@ -7,6 +7,24 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 ## [Unreleased]
 
 ### Added
+- Direct3D 12 backend (issue #15): `dx12::Backend` (`backends/dx12/DX12Backend.h`) with the same features
+  and output as the DX11 one (SDF primitives, gradients, text, backdrop blur, layers with opacity / blur /
+  17 blend modes, region-sized pooled layer targets, typeless / sRGB-view / typed `_SRGB` / MSAA host targets
+  in any resource state, premultiplied mipmapped images, device-loss recovery, stats). It records into the
+  host's command list, rotates per-frame upload memory and descriptors over `framesInFlight` slots (fenced
+  on the optional queue), records texture uploads into the next frame's commands, and can allocate its
+  descriptors from a range of the host's heap. It runs the DX11 shader bytecode unchanged (shader model 5.0
+  with root signatures), so no new precompiled shaders. `dx12::CreateDevice`.
+- ImGui-style D3D12 backend `ideX/impl/ideX_impl_dx12.h`: `ImplDX12_Init` (also with `ImplDX12_InitInfo`),
+  `ImplDX12_NewFrame`, `ImplDX12_RenderDrawData(drawData, commandList, renderTarget, state)`,
+  `ImplDX12_Shutdown`, `ImplDX12_CreateTexture`, `ImplDX12_WrapTexture`, `ImplDX12_IsDeviceLost`,
+  `ImplDX12_InvalidateDeviceObjects`, `ImplDX12_CreateDeviceObjects`. Drop-in file `src/ideX_dx12.cpp`,
+  CMake option `IDEX_BACKEND_DX12` (on by default on Windows).
+- `examples/dropin_dx12`: a plain Win32 + D3D12 app with the ImGui-style backends (`--frames N`, `--warp`,
+  `--simulate-device-loss N`, `--screenshot file.png`, `--host-heap`). backend_test `--dx12`: the same scene
+  and checks through the D3D12 backend, compared with the same WARP reference image. ctest:
+  `backend_test_dx12_warp`, `dropin_dx12_smoke`, `dropin_dx12_host_heap`; CI compiles the drop-in files for
+  x64 and x86 and runs backend_test under the D3D12 debug layer.
 - ColorPicker: eyedropper (pick a color anywhere on screen), format selector (HEX / RGB / HSL / HSV / OKLCH)
   with a value field that accepts any of them, right-click menu (copy in every format, paste, pick from
   screen), Ctrl+C / Ctrl+V. `ColorFormat`, `FormatColor()`, `ParseColor()`;
@@ -43,6 +61,10 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 - GitHub Actions CI, `.gitattributes`, this changelog and the [API overview](docs/API.md).
 
 ### Changed
+- `IRenderBackend` contract (`RenderBackend.h`), proven by the second backend: unchanged in code; its comments
+  now state that a frame's destination (target, command list, frame pacing) is backend-specific API, that
+  texture uploads may be deferred until the next `Execute()`, and that `Execute()` may run several times per
+  frame. `ITexture::NativeHandle()` is the `ID3D12Resource*` on D3D12.
 - ColorPicker: the saturation / value square is two composed gradients (no diagonal seam from the
   four-corner fill), and the hue / alpha thumbs stay inside their bars.
 - DX11 shaders are compiled at build time with fxc into the committed
