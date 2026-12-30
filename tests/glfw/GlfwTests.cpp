@@ -48,14 +48,37 @@ bool Test(GLFWwindow* w) {
     VERIFY(box->HasSelection());
     key(w, GLFW_KEY_BACKSPACE, 0, GLFW_PRESS, 0);
     VERIFY(box->Text().empty());
-    move(w, 100, 50);
+    int width, height;
+    glfwGetWindowSize(w, &width, &height);
+    move(w, width * 0.25, height * 0.25);
     VERIFY(std::abs(ctx.MousePos().x - ctx.ViewportSize().x / 4) < 0.1f);
     button(w, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
     VERIFY(ctx.IsMouseDown());
     focus(w, 0);
     VERIFY(!ctx.IsMouseDown() && !ctx.MouseCapture());
     ctx.Update(0.016f);
-    ctx.Render();
+    VERIFY(!ctx.Render().Empty());
+    if (glfwGetPlatform() == GLFW_PLATFORM_NULL) {
+        std::string file;
+        ctx.Root()->onDragOver = [](const ui::DragEvent& e) {
+            return e.external && e.data.HasFiles() ? DropEffect::Copy : DropEffect::None;
+        };
+        ctx.Root()->onDrop = [&](const ui::DragEvent& e) { file = e.data.files.front(); };
+        auto drop = glfwSetDropCallback(w, nullptr);
+        VERIFY(drop);
+        glfwSetDropCallback(w, drop);
+        const char* path = "example.txt";
+        // Only move the simulated cursor on the null platform.
+        glfwShowWindow(w);
+        glfwFocusWindow(w);
+        glfwSetWindowSize(w, 640, 320);
+        glfwSetCursorPos(w, 100, 100);
+        glfwPollEvents();
+        VERIFY(ctx.ViewportSize().x == 640 && ctx.ViewportSize().y == 320);
+        ctx.Update(0);
+        drop(w, 1, &path);
+        VERIFY(file == path && !ctx.IsDragging());
+    }
     platform.reset();
     VERIFY(ctx.PlatformServices() == nullptr);
     VERIFY(glfwSetCharCallback(w, nullptr) == HostChar);

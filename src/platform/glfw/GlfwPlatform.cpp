@@ -1,7 +1,9 @@
 #include "ideX/platform/glfw/GlfwPlatform.h"
 #include "ideX/ui/Context.h"
 
+#ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
+#endif
 #include <GLFW/glfw3.h>
 
 #include <array>
