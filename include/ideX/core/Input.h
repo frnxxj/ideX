@@ -1,9 +1,13 @@
 #pragma once
 
+#include "Color.h"
 #include "Math.h"
 
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ideX {
 
@@ -50,6 +54,15 @@ struct CompositionEvent {
     size_t caret = 0;  // caret byte offset inside `text`
 };
 
+// What a drop does with the dragged data (the target decides; the source learns the result).
+enum class DropEffect : u8 { None, Copy, Move, Link };
+
+// Contents of a drag coming from another application (OS drag and drop: Explorer, a browser, an editor).
+struct ExternalDragData {
+    std::vector<std::string> files;  // UTF-8 paths
+    std::string text;                // UTF-8 text (when no files are dragged)
+};
+
 // Services the UI asks from the host platform (cursor, clipboard, ...).
 class IPlatformServices {
 public:
@@ -58,6 +71,11 @@ public:
     virtual std::string GetClipboardText() = 0;
     virtual void SetClipboardText(std::string_view text) = 0;
     virtual double TimeSeconds() = 0;
+    // Eyedropper: the user clicks anywhere on screen (Escape / right click cancel) and `done` receives that
+    // pixel's color, or nullopt when cancelled. It runs later, from the platform's message loop. Platforms
+    // without one keep the defaults (CanPickScreenColor() false, PickScreenColor() returns false).
+    virtual bool CanPickScreenColor() const { return false; }
+    virtual bool PickScreenColor(std::function<void(std::optional<Color>)> /*done*/) { return false; }
 };
 
 // ---------------------------------------------------------------------------

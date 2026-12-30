@@ -12,7 +12,8 @@ namespace ideX {
 // ===========================================================================
 // Renderer: turns recorded DrawLists into one RenderFrame and hands it to a
 // backend. Owns the GPU copies of the shared font atlas and the gradient LUT
-// (256 rows, one per distinct gradient, LRU-evicted).
+// (256 rows, one per distinct gradient, LRU-evicted) and of the ideX::Textures it draws
+// (uploaded on first use, freed with the Texture).
 //
 //     Renderer renderer(backend);
 //     const DrawList* lists[] = {&background, &ui, &overlay};
@@ -32,6 +33,8 @@ public:
         u32 cmds = 0;
         u32 drawCalls = 0;
         u32 gradients = 0;  // LUT rows referenced this frame
+        u32 texturesUploaded = 0;  // ideX::Texture copies created / refreshed this frame
+        u32 textureCopies = 0;     // ideX::Texture copies this renderer holds
     };
 
     explicit Renderer(IRenderBackend& backend);
@@ -55,8 +58,9 @@ public:
     // into FrameIO::needsRedraw already; standalone hosts that render on demand should check it.
     bool WantsRedraw() const;
 
-    // Device loss: drops the GPU textures (font atlas, gradient LUT). The next Render() creates them again
-    // and uploads their full contents. Call it together with the backend's own invalidation.
+    // Device loss: drops the GPU textures (font atlas, gradient LUT, copies of ideX::Textures). The next
+    // Render() creates them again and uploads their full contents. Call it together with the backend's own
+    // invalidation.
     void InvalidateDeviceObjects();
 
     // Gradient row as stored in the LUT (256 RGBA8 texels, straight alpha). Exposed for tests / tools.

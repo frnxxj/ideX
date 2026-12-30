@@ -21,6 +21,10 @@ struct ImplWin32State {
     HWND hwnd = nullptr;
     win32::PlatformServices services;
     double lastTime = 0.0;
+    bool dropTarget = false;
+    // Drops from other applications go to the context current at that moment.
+    ui::Context* dropContext = nullptr;
+    std::unique_ptr<win32::ContextInputSink<ui::Context>> dropSink;
 };
 
 std::unique_ptr<ImplWin32State>& State() {
@@ -47,6 +51,18 @@ bool ImplWin32_Init(HWND__* hwnd, const ImplWin32Options& options) {
     state->lastTime = win32::TimeSeconds();
     if (options.loadSystemFonts && !Font::Default()) win32::LoadSystemFonts(true);
     AttachServices(*state);
+    if (options.acceptDrops) {
+        state->dropTarget = win32::RegisterDropTarget(hwnd, []() -> win32::IInputSink* {
+            ImplWin32State* s = State().get();
+            ui::Context* ctx = GetContext();
+            if (!s || !ctx) return nullptr;
+            if (s->dropContext != ctx || !s->dropSink) {
+                s->dropSink = std::make_unique<win32::ContextInputSink<ui::Context>>(*ctx);
+                s->dropContext = ctx;
+            }
+            return s->dropSink.get();
+        });
+    }
     return true;
 }
 
@@ -55,6 +71,7 @@ void ImplWin32_Shutdown() {
     if (!state) return;
     if (ui::Context* ctx = GetContext(); ctx && ctx->PlatformServices() == &state->services)
         ctx->SetPlatformServices(nullptr);
+    if (state->dropTarget) win32::RevokeDropTarget(state->hwnd);
     win32::ResetInputState(state->hwnd);
     state.reset();
 }

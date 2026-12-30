@@ -25,6 +25,23 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
   and checks through the D3D12 backend, compared with the same WARP reference image. ctest:
   `backend_test_dx12_warp`, `dropin_dx12_smoke`, `dropin_dx12_host_heap`; CI compiles the drop-in files for
   x64 and x86 and runs backend_test under the D3D12 debug layer.
+- ColorPicker: eyedropper (pick a color anywhere on screen), format selector (HEX / RGB / HSL / HSV / OKLCH)
+  with a value field that accepts any of them, right-click menu (copy in every format, paste, pick from
+  screen), Ctrl+C / Ctrl+V. `ColorFormat`, `FormatColor()`, `ParseColor()`;
+  `IPlatformServices::CanPickScreenColor()` / `PickScreenColor()`; `win32::PickScreenColor()` (frozen
+  fullscreen overlay with a magnifier, arrow keys move by a pixel).
+- Image loading: `ImageData` (`FromFile` / `FromMemory` through WIC with EXIF orientation and
+  `ImageDecodeOptions::maxSize`, `FromPixels`) and `Texture`, a backend-independent texture that every
+  `Renderer` uploads on first use, frees with the Texture and re-creates after a device loss.
+  `ui::Image(path)`. `ITexture::AsTexture()`, `TextureDesc::keepCpuCopy`,
+  `Renderer::Stats::texturesUploaded` / `textureCopies`.
+- Drag and drop (`ui/DragDrop.h`): `Widget::onDragStart` / `onDragEnd` / `onDragOver` / `onDrop` (and the
+  virtual `OnDrag*` hooks), `DragData`, `DragEvent`, `DropEffect`, `IsDragged()`, `IsDragOver()`,
+  `dropHighlight`, a ghost of the source under the cursor, Escape to cancel, `Theme::dragThreshold`,
+  `Context::IsDragging` / `CurrentDrag` / `DropTarget` / `BeginDrag` / `CancelDrag`. Files and text from
+  other applications through an OLE drop target: `win32::RegisterDropTarget`, `WindowDesc::acceptDrops`,
+  `AppDesc::acceptDrops`, `ImplWin32Options::acceptDrops`, `Context::OnExternalDrag*`.
+  `FrameIO::wantCaptureMouse` is true while dragging. Demo: "Drag & drop" page.
 - Text spacing like Figma: `TextSpacing` with `LineHeight` (Auto / Px / Percent / Multiple), `LetterSpacing`
   (Px / Percent) and paragraph spacing, used by `TextLayout`, `DrawList::Text` (`TextOptions::spacing`),
   `Font` measuring, `Label::spacing`, `TextBox::spacing` and `Theme::textSpacing`. `TextLine::top`,
@@ -48,6 +65,8 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
   now state that a frame's destination (target, command list, frame pacing) is backend-specific API, that
   texture uploads may be deferred until the next `Execute()`, and that `Execute()` may run several times per
   frame. `ITexture::NativeHandle()` is the `ID3D12Resource*` on D3D12.
+- ColorPicker: the saturation / value square is two composed gradients (no diagonal seam from the
+  four-corner fill), and the hue / alpha thumbs stay inside their bars.
 - DX11 shaders are compiled at build time with fxc into the committed
   `src/backends/dx11/shaders/dx11_shaders_bytecode.inl`; `d3dcompiler_47.dll` is no longer linked and is
   loaded only for `BackendOptions::debugShaders`. Start-up to the first frame went from ~0.37 s to ~0.20 s.

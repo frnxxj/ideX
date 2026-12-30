@@ -26,6 +26,15 @@ struct FakePlatform final : IPlatformServices {
     std::string GetClipboardText() override { return clipboard; }
     void SetClipboardText(std::string_view t) override { clipboard = std::string(t); }
     double TimeSeconds() override { return time; }
+    // Eyedropper: off unless a test turns it on; the pending pick is completed by the test.
+    bool canPick = false;
+    std::function<void(std::optional<Color>)> pick;
+    bool CanPickScreenColor() const override { return canPick; }
+    bool PickScreenColor(std::function<void(std::optional<Color>)> done) override {
+        if (!canPick) return false;
+        pick = std::move(done);
+        return true;
+    }
 };
 
 struct Fixture {
@@ -1236,6 +1245,127 @@ TEST(ColorPicker_HsvHexKeyboard) {
     f.Settle(0.5f);
 }
 
+TEST(ColorFormat_FormatAndParse) {
+    const Color c = Color::Hex(0x915151u);
+    CHECK(FormatColor(c, ColorFormat::Hex) == "#915151");
+    CHECK(FormatColor(c, ColorFormat::Rgb) == "145, 81, 81");
+    CHECK(FormatColor(c, ColorFormat::Rgb, true, true) == "rgb(145 81 81)");
+    CHECK(FormatColor(c, ColorFormat::Hsl, true, true) == "hsl(0 28% 44%)");
+    CHECK(FormatColor(c, ColorFormat::Hsv) == "0, 44%, 57%");
+    CHECK(FormatColor(c.WithAlpha(0.5f), ColorFormat::Hex) == "#91515180");
+    CHECK(FormatColor(c.WithAlpha(0.5f), ColorFormat::Rgb, true, true) == "rgb(145 81 81 / 50%)");
+    CHECK(FormatColor(c.WithAlpha(0.5f), ColorFormat::Rgb, false) == "145, 81, 81");
+    CHECK(FormatColor(c, ColorFormat::Oklch, true, true).rfind("oklch(", 0) == 0);
+
+    // Every format reads back what it writes, up to its display precision: whole percents / degrees are
+    // within 2 / 255; OKLCH (3 decimals of chroma) within 4 for saturated colors near the gamut edge.
+    for (Color sample : {c, Color::Hex(0x3B6FF5u), Color::Hex(0x10E080u).WithAlpha(0.75f), Colors::White, Colors::Black}) {
+        for (int i = 0; i < int(ColorFormat::Count); ++i) {
+            for (bool css : {false, true}) {
+                const ColorFormat fmt = ColorFormat(i);
+                const int tol = fmt == ColorFormat::Oklch ? 4 : 2;
+                Color back;
+                const std::string s = FormatColor(sample, fmt, true, css);
+                CHECK(ParseColor(s, back, fmt));
+                const RGBA8 a = sample.ToRGBA8(), b = back.ToRGBA8();
+                CHECK(std::abs(a.r - b.r) <= tol && std::abs(a.g - b.g) <= tol && std::abs(a.b - b.b) <= tol &&
+                      std::abs(a.a - b.a) <= 2);
+            }
+        }
+    }
+
+    Color out;
+    CHECK(ParseColor("rgba(255, 0, 0, 0.5)", out) && out.ToRGBA8().r == 255 && out.ToRGBA8().a == 128);
+    CHECK(ParseColor("HSL(120deg 100% 50%)", out) && out.ToHexString() == "#00ff00");
+    CHECK(ParseColor("  #ABC ", out) && out.ToHexString() == "#aabbcc");
+    CHECK(ParseColor("336699", out, ColorFormat::Hex) && out.ToHexString() == "#336699");
+    CHECK(ParseColor("0 0 255", out, ColorFormat::Hex) && out.ToHexString() == "#0000ff");  // bare list in HEX: RGB
+    CHECK(ParseColor("240, 100%, 100%", out, ColorFormat::Hsv) && out.ToHexString() == "#0000ff");
+    CHECK(!ParseColor("336699", out, ColorFormat::Rgb));
+    CHECK(!ParseColor("#12345", out));
+    CHECK(!ParseColor("rgb(1, 2)", out));
+    CHECK(!ParseColor("cmyk(1 2 3 4)", out));
+    CHECK(!ParseColor("1, 2, 3, 4, 5", out, ColorFormat::Rgb));
+    CHECK(!ParseColor("red", out));
+    CHECK(!ParseColor("rgb(nan 0 0)", out));
+    CHECK(!ParseColor("hsl(inf 50% 50%)", out));
+    CHECK(!ParseColor("rgb(255 0 0 / -inf)", out));
+}
+
+TEST(ColorPicker_FormatsMenuClipboardEyedropper) {
+    Fixture f({500.0f, 520.0f});
+    auto* p = f.root->Add<ColorPicker>(Color::Hex(0x915151u));
+    int changes = 0;
+    p->onChange = [&](Color) { ++changes; };
+    f.Frame();
+    TextBox* field = nullptr;
+    Button* eyedropper = nullptr;
+    for (auto& c : p->Children()) {
+        if (auto* tb = WidgetCast<TextBox>(c.get())) field = tb;
+        if (auto* b = WidgetCast<Button>(c.get())) eyedropper = b;
+    }
+    CHECK(field && eyedropper);
+    if (!field || !eyedropper) return;
+    CHECK(!eyedropper->visible);  // the platform has no eyedropper
+
+    // Format switch: the field follows, and accepts any format.
+    p->SetFormat(ColorFormat::Rgb);
+    CHECK(field->Text() == "145, 81, 81");
+    field->Focus();
+    field->SelectAll();
+    f.Type("hsl(240 100% 50%)");
+    f.Key(Key::Enter);
+    CHECK(p->GetColor().ToHexString() == "#0000ff");
+    CHECK(field->Text() == "0, 0, 255");
+
+    // Ctrl+C / Ctrl+V on the picker: CSS text in the current format.
+    p->Focus();
+    f.Key(Key::C, Ctrl());
+    CHECK(f.platform.clipboard == "rgb(0 0 255)");
+    f.platform.clipboard = "#00ff00";
+    f.Key(Key::V, Ctrl());
+    CHECK(p->GetColor().ToHexString() == "#00ff00");
+
+    // Right click: copy in any format, paste.
+    f.ctx.OnMouseButton(MouseButton::Right, true, p->SVRect().Center(), {}, 1);
+    f.ctx.OnMouseButton(MouseButton::Right, false, p->SVRect().Center(), {}, 1);
+    f.Frame();
+    MenuPopup* menu = TopMenu(f);
+    CHECK(menu != nullptr);
+    if (menu) {
+        Menu* m = menu->GetMenu();
+        CHECK(m->items[0].text == "Copy HEX" && m->items[0].shortcut == "#00ff00");
+        CHECK(m->items[2].shortcut == "hsl(120 100% 50%)");
+        bool hasPick = false;
+        for (const auto& item : m->items) hasPick |= item.text == "Pick from screen";
+        CHECK(!hasPick);
+        menu->Activate(4);  // Copy OKLCH
+        CHECK(f.platform.clipboard.rfind("oklch(", 0) == 0);
+        f.Frame();
+    }
+
+    // Eyedropper: the picked color keeps the current alpha.
+    f.platform.canPick = true;
+    p->SetColor(Color::Hex(0x000000u).WithAlpha(0.5f));
+    f.Frame();
+    CHECK(eyedropper->visible);
+    f.Click(eyedropper->Bounds().Center());
+    CHECK(static_cast<bool>(f.platform.pick));
+    const int before = changes;
+    f.platform.pick(Color::Hex(0xFF8000u));
+    CHECK(p->GetColor().ToHexString(true) == "#ff800080");
+    CHECK(changes == before + 1);
+    // Cancelled pick: nothing changes. A pick finishing after the picker is gone does nothing.
+    f.Click(eyedropper->Bounds().Center());
+    f.platform.pick(std::nullopt);
+    CHECK(p->GetColor().ToHexString(true) == "#ff800080");
+    f.Click(eyedropper->Bounds().Center());
+    auto late = std::move(f.platform.pick);
+    p->Remove();
+    f.Frame();
+    late(Colors::Red);
+}
+
 TEST(VirtualList_LargeCountScrollKeys) {
     Fixture f({400.0f, 400.0f});
     auto* list = f.root->Add<VirtualList>();
@@ -1631,6 +1761,207 @@ TEST(Text_SpacingLabelAndTextBox) {
         CHECK(tb->LineOfCaret() == size_t(row));
     }
     CHECK_NEAR(tb->ContentRect().h, 72.0f, 0.5f);  // visibleLines x line height
+}
+
+// ===========================================================================
+// Drag and drop
+// ===========================================================================
+namespace {
+
+// Source `a` (left) and target `b` (right) in a row; `b` accepts "card" drags (Ctrl = copy).
+struct DragFixture : Fixture {
+    Widget* a;
+    Widget* b;
+    int drops = 0;
+    int droppedValue = 0;
+    int ends = 0;
+    DropEffect endEffect = DropEffect::Copy;
+    bool accept = true;
+
+    DragFixture() {
+        root->layout.Row().Gap(20.0f);
+        a = Box(root, 100, 100);
+        b = Box(root, 100, 100);
+        a->onDragStart = [](DragData& d) {
+            d.type = "card";
+            d.value = 7;
+            return true;
+        };
+        a->onDragEnd = [this](const DragData& d, DropEffect e) {
+            ++ends;
+            endEffect = e;
+            CHECK(d.Is("card"));
+        };
+        b->onDragOver = [this](const DragEvent& e) {
+            if (!accept || !e.data.Is("card")) return DropEffect::None;
+            return e.mods.ctrl ? DropEffect::Copy : DropEffect::Move;
+        };
+        b->onDrop = [this](const DragEvent& e) {
+            ++drops;
+            droppedValue = std::any_cast<int>(e.data.value);
+        };
+        Frame();
+    }
+    Vec2 A() const { return a->Bounds().Center(); }
+    Vec2 B() const { return b->Bounds().Center(); }
+};
+
+} // namespace
+
+TEST(DragDrop_MoveBetweenWidgets) {
+    DragFixture f;
+    f.Down(f.A());
+    f.Move(f.A() + Vec2{2.0f, 0.0f});  // below the threshold: still a press
+    CHECK(!f.ctx.IsDragging());
+    f.Move(f.A() + Vec2{10.0f, 0.0f});
+    CHECK(f.ctx.IsDragging());
+    if (!(f.ctx.IsDragging())) return;
+    CHECK(f.a->IsDragged());
+    CHECK(f.ctx.CurrentDrag()->source == f.a);
+    CHECK(f.ctx.DropTarget() == nullptr);  // over the source, which accepts nothing
+    CHECK(f.platform.cursor == Cursor::NotAllowed);
+    CHECK(f.ctx.HoveredWidget() == nullptr);  // nothing is hovered while dragging
+
+    f.Move(f.B());
+    CHECK(f.ctx.DropTarget() == f.b);
+    CHECK(f.b->IsDragOver());
+    CHECK(f.ctx.CurrentDropEffect() == DropEffect::Move);
+    CHECK(f.platform.cursor == Cursor::Arrow);
+    f.Frame();  // renders the ghost and the drop highlight
+    CHECK(f.ctx.DropTarget() == f.b);
+
+    f.Up(f.B());
+    CHECK(!f.ctx.IsDragging());
+    CHECK(f.drops == 1 && f.droppedValue == 7);
+    CHECK(f.ends == 1 && f.endEffect == DropEffect::Move);
+    CHECK(!f.a->IsDragged() && !f.b->IsDragOver());
+    CHECK(f.ctx.HoveredWidget() == f.b);  // hover comes back after the drop
+}
+
+TEST(DragDrop_ModifiersRejectionAndEscape) {
+    DragFixture f;
+    f.Down(f.A());
+    f.Move(f.B());
+    CHECK(f.ctx.DropTarget() == f.b);
+    if (!(f.ctx.DropTarget() == f.b)) return;
+    f.ctx.OnKey(Key::LeftCtrl, true, false, Ctrl());  // Ctrl switches move -> copy while hovering
+    CHECK(f.ctx.CurrentDropEffect() == DropEffect::Copy);
+    f.ctx.OnKey(Key::LeftCtrl, false, false, {});
+    CHECK(f.ctx.CurrentDropEffect() == DropEffect::Move);
+
+    f.ctx.OnKey(Key::Escape, true, false, {});
+    CHECK(!f.ctx.IsDragging());
+    CHECK(f.ends == 1 && f.endEffect == DropEffect::None);
+    f.Up(f.B());
+    CHECK(f.drops == 0);
+
+    // A target that refuses: released over it, nothing is dropped.
+    f.accept = false;
+    f.Down(f.A());
+    f.Move(f.B());
+    CHECK(f.ctx.IsDragging() && f.ctx.DropTarget() == nullptr);
+    f.Up(f.B());
+    CHECK(f.drops == 0 && f.ends == 2 && f.endEffect == DropEffect::None);
+}
+
+TEST(DragDrop_NoClickAfterDragAndCapturingChildren) {
+    DragFixture f;
+    int clicks = 0;
+    f.a->onClick = [&] { ++clicks; };  // a clickable card still drags
+    f.Down(f.A());
+    f.Move(f.A() + Vec2{0.0f, 20.0f});
+    CHECK(f.ctx.IsDragging());
+    f.Up(f.A());
+    CHECK(clicks == 0 && f.ends == 1);
+    f.Click(f.A());
+    CHECK(clicks == 1);
+
+    // A child that takes the press (here: clickable) owns the gesture: dragging from it does not drag
+    // the card. Plain children (labels, icons) do not take the press: dragging from them drags the card.
+    f.a->layout.padding = EdgeInsets(10.0f);
+    auto* button = f.a->Add<Widget>();
+    button->layout.width = 30;
+    button->layout.height = 30;
+    int buttonClicks = 0;
+    button->onClick = [&] { ++buttonClicks; };
+    auto* label = f.a->Add<Widget>();
+    label->layout.width = 30;
+    label->layout.height = 30;
+    f.Frame();
+    f.Down(button->Bounds().Center());
+    f.Move(f.B());
+    CHECK(!f.ctx.IsDragging());
+    f.Up(f.B());
+    f.Down(label->Bounds().Center());
+    f.Move(f.B());
+    CHECK(f.ctx.IsDragging() && f.ctx.CurrentDrag()->source == f.a);
+    f.Up(f.B());
+    CHECK(f.drops == 1 && buttonClicks == 0);
+}
+
+TEST(DragDrop_TargetBubblesAndSourceRemoval) {
+    DragFixture f;
+    // A child of the target that accepts nothing: the drop goes to its accepting parent.
+    auto* inner = f.b->Add<Widget>();
+    inner->layout.width = Length::Fill();
+    inner->layout.height = Length::Fill();
+    f.Frame();
+    // The drop moves the card: the target removes the source; the source still hears about the result.
+    f.b->onDrop = [&](const DragEvent& e) {
+        ++f.drops;
+        e.data.source->Remove();
+    };
+    f.Down(f.A());
+    f.Move(inner->Bounds().Center());
+    CHECK(f.ctx.DropTarget() == f.b);
+    f.Up(inner->Bounds().Center());
+    CHECK(f.drops == 1 && f.ends == 1 && f.endEffect == DropEffect::Move);
+    f.Frame();
+    CHECK(f.root->ChildCount() == 1);  // the source is gone, nothing dangles
+    f.Move({5.0f, 5.0f});
+    f.Frame();
+}
+
+TEST(DragDrop_SourceRemovedDuringDrag) {
+    DragFixture f;
+    f.Down(f.A());
+    f.Move(f.B());
+    CHECK(f.ctx.IsDragging());
+    if (!(f.ctx.IsDragging())) return;
+    f.a->Remove();
+    f.Frame();  // destroyed: the drag continues without a source or ghost
+    CHECK(f.ctx.IsDragging() && f.ctx.CurrentDrag()->source == nullptr);
+    f.Up(f.B());
+    CHECK(f.drops == 1 && f.ends == 0);
+}
+
+TEST(DragDrop_ExternalFiles) {
+    DragFixture f;
+    std::vector<std::string> got;
+    f.b->onDragOver = [](const DragEvent& e) { return e.external && e.data.HasFiles() ? DropEffect::Copy : DropEffect::None; };
+    f.b->onDrop = [&](const DragEvent& e) { got = e.data.files; };
+
+    ExternalDragData data;
+    data.files = {"C:/photos/a.png", "C:/photos/b.jpg"};
+    CHECK(f.ctx.OnExternalDragEnter(data, f.A(), {}) == DropEffect::None);
+    CHECK(f.ctx.IsDragging());
+    if (!(f.ctx.IsDragging())) return;
+    CHECK(f.ctx.CurrentDrag()->Is(kDragFiles) && f.ctx.CurrentDrag()->source == nullptr);
+    CHECK(f.ctx.OnExternalDragOver(f.B(), {}) == DropEffect::Copy);
+    CHECK(f.b->IsDragOver());
+    f.Frame();
+    CHECK(f.ctx.OnExternalDrop(f.B(), {}) == DropEffect::Copy);
+    CHECK(got.size() == 2 && got[1] == "C:/photos/b.jpg");
+    CHECK(!f.ctx.IsDragging() && !f.b->IsDragOver());
+
+    // Text that leaves the window again.
+    ExternalDragData text;
+    text.text = "hello";
+    CHECK(f.ctx.OnExternalDragEnter(text, f.B(), {}) == DropEffect::None);  // b wants files only
+    CHECK(f.ctx.CurrentDrag()->Is(kDragText) && f.ctx.CurrentDrag()->text == "hello");
+    f.ctx.OnExternalDragLeave();
+    CHECK(!f.ctx.IsDragging());
+    CHECK(f.ctx.OnExternalDragOver(f.B(), {}) == DropEffect::None);  // no drag: ignored
 }
 
 int main() {

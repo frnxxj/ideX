@@ -51,6 +51,19 @@ Which entry point to use:
 - `SvgImage`: `LoadFromFile` / `LoadFromMemory`, drawn with `DrawList::Svg`. See the README for the
   supported SVG subset.
 
+## Images
+
+[`render/Texture.h`](../include/ideX/render/Texture.h)
+
+- `ImageData`: decoded RGBA8 pixels (straight alpha). `FromFile(utf8Path, options, &error)`,
+  `FromMemory(bytes, size, ...)`, `FromPixels(w, h, rgba, pitch)`. Decoding uses WIC on Windows: PNG, JPEG,
+  GIF (first frame), BMP, TIFF, ICO, JPEG XR, DDS, plus WebP / HEIF / AVIF when the codecs are installed.
+  `ImageDecodeOptions`: `maxSize` (downscale the longest side), `applyOrientation` (EXIF rotation).
+- `Texture`: a backend-independent texture (`FromFile`, `FromMemory`, `FromPixels`, `FromImage`,
+  `SetImage`). Draw it like any `ITexture` (`DrawList::Image`, `ui::Image`); each `Renderer` uploads its own
+  GPU copy on first use and frees it with the Texture, so it works in every integration mode, in several
+  windows and across device losses.
+
 ## Renderer and backends
 
 [`render/Renderer.h`](../include/ideX/render/Renderer.h), [`render/RenderBackend.h`](../include/ideX/render/RenderBackend.h)
@@ -62,8 +75,10 @@ Which entry point to use:
   `UpdateTexture`, `Execute`. Where a frame goes (target, command list, frame pacing) is backend-specific API.
   `RenderBackend.h` documents the vertex / primitive / command encoding (`DrawVertex`, `GpuPrim`,
   `DrawCmd`).
-- `ITexture` / `TexturePtr`: backend textures for `DrawList::Image` and `ui::Image`. Pixels are given
-  with straight alpha.
+- `ITexture` / `TexturePtr`: textures for `DrawList::Image` and `ui::Image`, either a backend's own or an
+  `ideX::Texture` (`ITexture::AsTexture()`), which the Renderer swaps for its GPU copy before the frame
+  reaches the backend. Pixels are given with straight alpha. `TextureDesc::keepCpuCopy = false` tells a
+  backend not to keep a copy for device-loss recovery (the owner uploads again).
 
 ## Direct3D 11
 
@@ -117,8 +132,11 @@ Which entry point to use:
 
 - `win32::Window`: a DPI-aware window that translates messages into ui::Context input
   (`SetInputTarget`), with `onResize`, `onPaint` and `onMessage` hooks.
-- `win32::PlatformServices`: cursor, clipboard and time for the UI. `win32::LoadSystemFonts()` makes
+- `win32::PlatformServices`: cursor, clipboard, time and the eyedropper (`win32::PickScreenColor`) for the UI. `win32::LoadSystemFonts()` makes
   Segoe UI (with icon and symbol fallbacks) the default font.
+- `win32::RegisterDropTarget(hwnd, sink)` / `RevokeDropTarget`: OLE drop target for files and text dragged
+  from other applications (with the Windows drag image), forwarded to `IInputSink::OnDragEnter` /
+  `OnDragOver` / `OnDragLeave` / `OnDrop`. `win32::Window` registers itself (`WindowDesc::acceptDrops`).
 
 ## UI
 
@@ -136,6 +154,17 @@ Which entry point to use:
   `ProgressBar`, `TextBox`, `ComboBox`, `Tabs`, `ScrollView`, `Panel`, `Window` (glass, draggable),
   `Label`, `Image`, `Separator`, `SvgIcon`, `Tooltip`.
 - `Theme` (dark and light) supplies colors, radii and fonts; widgets animate state changes.
+- `ColorPicker` ([`ui/widgets/ColorPicker.h`](../include/ideX/ui/widgets/ColorPicker.h)): square, hue and alpha
+  bars, eyedropper, `SetFormat(ColorFormat)` for the value field, a right-click copy / paste menu. The free
+  functions `FormatColor(color, format, withAlpha, css)` and `ParseColor(text, out, assumed)` convert colors
+  to and from HEX / RGB / HSL / HSV / OKLCH text (CSS functions or bare lists).
+- Drag and drop ([`ui/DragDrop.h`](../include/ideX/ui/DragDrop.h)): sources set `Widget::onDragStart`
+  (fill a `DragData`: `type`, `text`, `files`, `value` as `std::any`, optional `preview`), targets
+  `onDragOver` (return a `DropEffect`) and `onDrop`; the source gets `onDragEnd(data, effect)`.
+  `IsDragged()` / `IsDragOver()` for feedback, `Widget::dropHighlight` for the default outline,
+  `Theme::dragThreshold`. `Context::IsDragging`, `CurrentDrag`, `DropTarget`, `BeginDrag`, `CancelDrag`;
+  drags from other applications arrive through `Context::OnExternalDragEnter` / `Over` / `Leave` / `Drop`
+  with `type` `"files"` or `"text"`.
 
 ## Animation
 
@@ -156,7 +185,8 @@ Which entry point to use:
   `GetDrawData`, `GetIO` (`FrameIO`: `deltaTime`, `displaySize`, `pixelScale`, `wantCaptureMouse`,
   `wantCaptureKeyboard`, `needsRedraw`), `GetBackgroundDrawList` / `GetForegroundDrawList`.
 - Win32: `ImplWin32_EnableDpiAwareness`, `ImplWin32_Init(hwnd)`, `ImplWin32_NewFrame`,
-  `ImplWin32_WndProcHandler`, `ImplWin32_Shutdown`.
+  `ImplWin32_WndProcHandler`, `ImplWin32_Shutdown`. `ImplWin32Options::acceptDrops` registers the window
+  for drops from other applications.
 - D3D11: `ImplDX11_Init(device, context)`, `ImplDX11_NewFrame`, `ImplDX11_RenderDrawData(drawData, rtv)`,
   `ImplDX11_Shutdown`, `ImplDX11_CreateTexture`, `ImplDX11_WrapTexture`, and for device loss
   `ImplDX11_IsDeviceLost`, `ImplDX11_InvalidateDeviceObjects`, `ImplDX11_CreateDeviceObjects`.

@@ -203,6 +203,20 @@ void Widget::OnClick(const MouseEvent&) {
     if (onClick) onClick();
 }
 
+bool Widget::OnDragStart(DragData& data) { return onDragStart && onDragStart(data); }
+
+void Widget::OnDragEnd(const DragData& data, DropEffect effect) {
+    if (onDragEnd) onDragEnd(data, effect);
+}
+
+DropEffect Widget::OnDragOver(const DragEvent& e) { return onDragOver ? onDragOver(e) : DropEffect::None; }
+
+bool Widget::OnDrop(const DragEvent& e) {
+    if (!onDrop) return false;
+    onDrop(e);
+    return true;
+}
+
 bool Widget::OnKeyDown(const KeyEvent& e) {
     if (onClick && focused_ && (e.key == Key::Enter || e.key == Key::Space) && !e.repeat) {
         onClick();

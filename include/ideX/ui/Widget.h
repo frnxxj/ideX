@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Accessibility.h"
+#include "DragDrop.h"
 #include "Layout.h"
 #include "Style.h"
 #include "Theme.h"
@@ -191,6 +192,18 @@ public:
     // Custom drawing on top of OnPaint, below the children.
     std::function<void(DrawList& dl, const Rect& bounds)> onPaint;
 
+    // Drag and drop (see ui/DragDrop.h).
+    // Source: fill `data` and return true to start dragging this widget.
+    std::function<bool(DragData& data)> onDragStart;
+    // Source: the drag finished; `effect` is what the target did (None: cancelled or not accepted).
+    std::function<void(const DragData& data, DropEffect effect)> onDragEnd;
+    // Target: the effect a drop here would have (None = not accepted here). Called as the drag moves.
+    std::function<DropEffect(const DragEvent& e)> onDragOver;
+    std::function<void(const DragEvent& e)> onDrop;
+    // An accent outline over this widget while it is the drop target (false: draw your own feedback
+    // with IsDragOver()).
+    bool dropHighlight = true;
+
     // Owned animations (cancelled on destruction).
     AnimationList animations;
     // Plays a one-shot tween of a member value, e.g. Animate(&opacity, 0.0f, 0.2f).
@@ -208,6 +221,8 @@ public:
     bool IsHovered() const { return hovered_; }        // the mouse is over this widget or a descendant
     bool IsPressed() const { return pressed_; }        // mouse went down here and is still held
     bool IsFocused() const { return focused_; }
+    bool IsDragOver() const { return dragOver_; }       // the drop target of the current drag
+    bool IsDragged() const { return dragged_; }         // the source of the current drag
     bool IsFocusVisible() const;                       // focused through the keyboard (show a ring)
     bool IsEnabled() const;                            // this and all ancestors enabled
     bool IsVisibleInTree() const;
@@ -277,6 +292,14 @@ public:
     // A descendant received keyboard focus (scroll views bring it into view).
     virtual void OnDescendantFocused(Widget* /*w*/) {}
 
+    // --- Drag and drop (defaults call onDragStart / onDragEnd / onDragOver / onDrop) ------------------
+    virtual bool OnDragStart(DragData& data);
+    virtual void OnDragEnd(const DragData& data, DropEffect effect);
+    virtual DropEffect OnDragOver(const DragEvent& e);
+    virtual void OnDragLeave() {}  // stopped being the drop target without a drop
+    // Returns true when the drop was taken (the source's OnDragEnd then gets the effect).
+    virtual bool OnDrop(const DragEvent& e);
+
     // --- Accessibility (screen readers, UI Automation; see ui/Accessibility.h) ------------
     // Default role: Button for focusable widgets with onClick, Group when accessibleName is set.
     virtual AccessibleRole GetAccessibleRole() const;
@@ -330,6 +353,8 @@ private:
     bool hovered_ = false;
     bool pressed_ = false;
     bool focused_ = false;
+    bool dragOver_ = false;
+    bool dragged_ = false;
 };
 
 // Checked downcast without RTTI: `w` as a T when it is one (or derives from T), else nullptr.

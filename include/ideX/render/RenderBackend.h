@@ -20,7 +20,12 @@ struct TextureDesc {
     int height = 0;
     TextureFormat format = TextureFormat::RGBA8;
     bool dynamic = false;  // updated frequently (font atlas)
+    // Static textures: the backend keeps a CPU copy and restores the texture by itself after a device
+    // loss. false when the owner uploads it again anyway (the Renderer does that for ideX::Texture).
+    bool keepCpuCopy = true;
 };
+
+class Texture;
 
 class ITexture {
 public:
@@ -30,6 +35,9 @@ public:
     virtual TextureFormat Format() const = 0;
     // Backend-native handle (ID3D11ShaderResourceView* for DX11, ID3D12Resource* for DX12).
     virtual void* NativeHandle() const = 0;
+    // Backend-independent CPU texture (ideX::Texture, see Texture.h), or nullptr for a backend's own
+    // texture. The Renderer swaps CPU textures for its GPU copies before a frame reaches the backend.
+    virtual const Texture* AsTexture() const { return nullptr; }
 };
 using TexturePtr = std::shared_ptr<ITexture>;
 

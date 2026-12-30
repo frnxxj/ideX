@@ -497,6 +497,7 @@ LRESULT Window::Impl::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         open = false;
+        RevokeDropTarget(hwnd);
         if (desc.quitOnClose) PostQuitMessage(0);
         return 0;
     case WM_NCDESTROY:
@@ -603,6 +604,7 @@ Window::Window(const WindowDesc& desc) : impl_(std::make_unique<Impl>()) {
         DwmSetWindowAttribute(m.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
     }
     m.UpdateClientSize();
+    if (desc.acceptDrops) RegisterDropTarget(m.hwnd, [impl = &m] { return impl->sink; });
     if (desc.visible) Show();
 }
 

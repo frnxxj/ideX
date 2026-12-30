@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ideX/render/Texture.h"
 #include "ideX/ui/Widget.h"
 
 #include <optional>
@@ -9,6 +10,9 @@ namespace ideX::ui {
 // ---------------------------------------------------------------------------
 // Image: draws a texture with a fit mode, rounded corners and a tint.
 // Natural size = texture size in DIPs (divided by `scale`).
+//
+//     row->Add<Image>("assets/photo.jpg", Image::Fit::Cover);      // decoded with ideX::Texture::FromFile
+//     row->Add<Image>(ideX::Texture::FromFile(path, {.maxSize = 256}));
 // ---------------------------------------------------------------------------
 class Image : public Widget {
 public:
@@ -22,6 +26,8 @@ public:
     };
 
     explicit Image(TexturePtr texture = nullptr, Fit fit = Fit::Contain);
+    // Loads an image file (UTF-8 path) into an ideX::Texture; draws nothing when it cannot be decoded.
+    explicit Image(std::string_view utf8Path, Fit fit = Fit::Contain);
 
     TexturePtr texture;
     Fit fit;
