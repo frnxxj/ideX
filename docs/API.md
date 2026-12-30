@@ -48,6 +48,8 @@ Which entry point to use:
   and `Theme::textSpacing` (default for Label and TextBox).
 - `Font`: `LoadFromFile`, `LoadFromMemory`, `SetDefault`, `AddFallback`, measuring (`MeasureWidth`,
   `BreakLines`, `GetMetrics`). Glyphs are rasterized on demand into a shared atlas.
+  Adding a fallback advances a shared revision, including for nested fallback chains. Reused
+  layouts refresh on `Update`. On-demand contexts request a new layout on the next redraw poll.
 - `SvgImage`: `LoadFromFile` / `LoadFromMemory`, drawn with `DrawList::Svg`. See the README for the
   supported SVG subset.
 
@@ -71,6 +73,10 @@ Which entry point to use:
 - `Renderer` merges DrawLists into one `RenderFrame` and hands it to an `IRenderBackend`. It owns the GPU
   copies of the font atlas and the gradient LUT. `Render(lists, width, height, pixelScale, clear)`.
   `InvalidateDeviceObjects()` after a device loss (atlas and LUT are re-uploaded on the next frame).
+  The LUT holds 256 distinct stop sets per frame. Additional uncached gradients use their first
+  stop multiplied by the paint tint. `LastStats().gradientFallbacks` counts affected primitives.
+  `lutRowsChanged`, `lutRowsUploaded` and `lutUploadCalls` track incremental uploads. Adjacent
+  dirty rows share an upload, and gaps of 32 or more clean rows split the range.
 - `IRenderBackend` is the contract every backend implements (D3D11 and D3D12 so far): `CreateTexture`,
   `UpdateTexture`, `Execute`. Where a frame goes (target, command list, frame pacing) is backend-specific API.
   `RenderBackend.h` documents the vertex / primitive / command encoding (`DrawVertex`, `GpuPrim`,
@@ -154,6 +160,17 @@ Which entry point to use:
   `ProgressBar`, `TextBox`, `ComboBox`, `Tabs`, `ScrollView`, `Panel`, `Window` (glass, draggable),
   `Label`, `Image`, `Separator`, `SvgIcon`, `Tooltip`.
 - `Theme` (dark and light) supplies colors, radii and fonts; widgets animate state changes.
+- `TextBox` shares `undoLimit` (200 steps) and `undoByteLimit` (32 MiB of UTF-8 snapshot text)
+  across undo and redo. Changes apply on the next edit, Undo or Redo. Zero disables history.
+  An edit whose previous text exceeds the budget clears the history. Increase the budget for
+  larger documents. Unwrapped multiline fields use measured line widths for horizontal scrolling.
+- `Table::SortBy` preserves selection even before the first frame. Numeric columns accept finite
+  values with surrounding whitespace. Missing, partial and non-finite values stay last in input
+  order in both directions. A custom comparator takes precedence.
+- `TreeView::ExpandAll(false)` moves a hidden selection to the remaining visible ancestor and
+  calls `onNodeSelect` once if it changed. Adding or clearing children invalidates cached rows.
+- `VirtualList` hides the thumb when the row viewport is at most 24 DIPs high. Wheel and keyboard
+  scrolling remain available.
 - `ColorPicker` ([`ui/widgets/ColorPicker.h`](../include/ideX/ui/widgets/ColorPicker.h)): square, hue and alpha
   bars, eyedropper, `SetFormat(ColorFormat)` for the value field, a right-click copy / paste menu. The free
   functions `FormatColor(color, format, withAlpha, css)` and `ParseColor(text, out, assumed)` convert colors
@@ -167,6 +184,10 @@ Which entry point to use:
   with `type` `"files"` or `"text"`.
 
 ## Animation
+
+Timeline callbacks run in traversal order across every iteration crossed by a tick. A Yoyo turn
+fires its shared endpoint once. Explicit `Seek` stays silent. Replacing a label can extend the
+timeline and moving it earlier preserves the existing duration.
 
 [`anim/Anim.h`](../include/ideX/anim/Anim.h) and the headers next to it
 

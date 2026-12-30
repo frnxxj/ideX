@@ -61,6 +61,12 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 - GitHub Actions CI, `.gitattributes`, this changelog and the [API overview](docs/API.md).
 
 ### Changed
+- TextBox now shares its history limits across undo and redo, with a configurable 32 MiB default
+  snapshot budget. Unwrapped multiline layout reuses measured widths (#49, #54, #55).
+- TreeView caches visible rows and moves hidden selection to the visible ancestor on bulk collapse
+  (#50, #52). Table skips offscreen columns and parses numeric sort keys once per row (#53, #56).
+- Gradient uploads skip wide gaps between changed rows. Renderer stats expose row and upload
+  counts and report first-stop fallbacks above 256 distinct gradients per frame (#51, #58).
 - `IRenderBackend` contract (`RenderBackend.h`), proven by the second backend: unchanged in code; its comments
   now state that a frame's destination (target, command list, frame pacing) is backend-specific API, that
   texture uploads may be deferred until the next `Execute()`, and that `Execute()` may run several times per
@@ -76,6 +82,11 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
   target per nesting depth (backend_test at 3840x2700: 80.6 MB -> 1.8 MB).
 - Host render targets typed `_SRGB` are rendered through an intermediate UNORM target (colors were
   encoded twice).
+
+### Fixed
+- Preserve the selected table record on first sort and hide scroll thumbs without travel (#45, #57).
+- Deliver Timeline callbacks across skipped iterations and extend duration for moved labels (#46, #48).
+- Refresh cached glyphs and text layouts when fallback fonts change (#47).
 
 ## [0.1.0] - not tagged yet
 
