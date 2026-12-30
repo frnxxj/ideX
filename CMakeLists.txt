@@ -35,6 +35,7 @@ file(GLOB_RECURSE IDEX_CORE_SOURCES CONFIGURE_DEPENDS
 file(GLOB_RECURSE IDEX_HEADERS CONFIGURE_DEPENDS include/ideX/*.h)
 
 add_library(ideX STATIC ${IDEX_CORE_SOURCES} ${IDEX_HEADERS})
+target_compile_features(ideX PUBLIC cxx_std_20)
 target_include_directories(ideX PUBLIC include PRIVATE src)
 target_link_libraries(ideX PRIVATE ideX_freetype ideX_harfbuzz)
 

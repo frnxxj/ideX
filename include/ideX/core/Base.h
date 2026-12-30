@@ -1,5 +1,9 @@
 #pragma once
 
+#if (defined(_MSVC_LANG) && _MSVC_LANG < 202002L) || (!defined(_MSVC_LANG) && __cplusplus < 202002L)
+#error "ideX requires C++20 or newer. Enable /std:c++20 or -std=c++20 in the consuming target."
+#endif
+
 #include <cassert>
 #include <cstddef>
 #include <cstdint>

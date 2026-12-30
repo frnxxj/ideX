@@ -34,7 +34,12 @@ module and where its reference header is) and the [changelog](CHANGELOG.md).
 
 ## Adding ideX to your project
 
-Requirements: Windows 10/11, a C++20 compiler (MSVC 17.x / Visual Studio 2022). All third-party code
+**C++20 or newer is required for consumers and library sources**, including drop-in builds.
+The public API uses concepts and `std::span`. Linking the CMake target `ideX` propagates
+`cxx_std_20`. For manual builds use `/std:c++20` (MSVC) or `-std=c++20` (Clang/GCC).
+Compiling the library separately does not enable C++17 clients to include these headers.
+
+The Windows examples use Windows 10/11 and MSVC 17.x (Visual Studio 2022). All third-party code
 (FreeType, HarfBuzz, earcut, nanosvg) is vendored in `third_party/`, so nothing is downloaded or installed.
 
 ### Option 1: copy the sources (like Dear ImGui)
