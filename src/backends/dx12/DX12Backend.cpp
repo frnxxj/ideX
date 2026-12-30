@@ -363,10 +363,10 @@ std::vector<u8> Downsample(const std::vector<u8>& src, int sw, int sh, int bpp, 
 
 class Texture final : public ITexture {
 public:
-    // Texture owned by the backend. Non-dynamic textures keep a CPU copy of their pixels so they can be
-    // recreated after a device loss; dynamic ones (font atlas, gradient LUT) come back cleared.
+    // Static textures stage all pixels for mip generation. Only retain them for recovery if requested.
     Texture(std::shared_ptr<DeviceLink> link, const TextureDesc& desc)
-        : link_(std::move(link)), w_(desc.width), h_(desc.height), format_(desc.format), dynamic_(desc.dynamic) {
+        : link_(std::move(link)), w_(desc.width), h_(desc.height), format_(desc.format), dynamic_(desc.dynamic),
+          keepCpu_(!desc.dynamic && desc.keepCpuCopy) {
         link_->textures.push_back(this);
     }
     // Wrapped host texture (never recreated).
@@ -422,6 +422,10 @@ public:
         const size_t bpp = Bpp();
         const u32 pitch = rowPitch ? rowPitch : (u32)(size_t(w) * bpp);
         Restore();
+        if (!dynamic_ && cpu_.empty() && x == 0 && y == 0 && w == w_ && h == h_) {
+            pending_.clear();
+            cpu_.resize(RowBytes() * size_t(h_));
+        }
         if (!cpu_.empty()) {  // static texture: the whole chain is rebuilt from the CPU copy
             CopyRows(cpu_.data() + (size_t(y) * w_ + x) * bpp, RowBytes(), pixels, pitch, size_t(w) * bpp, h);
             if (res_) {
@@ -467,7 +471,20 @@ public:
                 CopyIn(cl, ring, mip, 0, 0, lw, lh, level.data());
                 ++regions;
             }
+            if (!keepCpu_) std::vector<u8>().swap(cpu_);
+            if (mips_ > 1 && !keepCpu_)
+                link_->device->CreateShaderResourceView(res_.Get(), nullptr, link_->srvs.Cpu(srv_));
             full_ = false;
+        }
+        if (!pending_.empty() && mips_ > 1) {
+            // Without a retained base image a partial update cannot rebuild the lower levels.
+            // Expose only mip zero until the next complete upload. The GPU uses copied descriptors.
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = DxgiFormat();
+            sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.Texture2D.MipLevels = 1;
+            link_->device->CreateShaderResourceView(res_.Get(), &sd, link_->srvs.Cpu(srv_));
         }
         for (const Region& r : pending_) {
             CopyIn(cl, ring, 0, r.x, r.y, r.w, r.h, r.data.data());
@@ -592,6 +609,7 @@ private:
     int w_ = 0, h_ = 0;
     TextureFormat format_;
     bool dynamic_ = false;
+    bool keepCpu_ = false;
     bool wrapped_ = false;
     bool straight_ = false;  // wrapped texture with straight alpha
     ComPtr<ID3D12Resource> res_;

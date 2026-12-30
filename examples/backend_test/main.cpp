@@ -1299,7 +1299,8 @@ int RunDx12(const Dx12Options& o) {
     backend.UpdateTexture(atlas.get(), 0, 0, LabelAtlas::kSize, LabelAtlas::kSize, labels.Pixels().data(),
                           LabelAtlas::kSize);
     const std::vector<u8> imagePixels = BuildImage(256);
-    TexturePtr image = backend.CreateTexture({256, 256, TextureFormat::RGBA8}, imagePixels.data(), 256 * 4);
+    // Exercise owner-managed recovery as used by Renderer for ideX::Texture.
+    TexturePtr image = backend.CreateTexture({256, 256, TextureFormat::RGBA8, false, false}, imagePixels.data(), 256 * 4);
     const std::vector<u8> iconPixels = BuildIcon(256);
     TexturePtr icon = backend.CreateTexture({256, 256, TextureFormat::RGBA8}, iconPixels.data(), 256 * 4);
     const std::vector<u8> dotPixels = BuildIcon(8);
@@ -1427,8 +1428,8 @@ int RunDx12(const Dx12Options& o) {
     bool lossOk = true;
     if (o.deviceLoss) {
         // Simulated device loss: everything ideX made goes with the old device, a new device is created, and
-        // the same frame must come out identical. Static textures restore themselves from the backend's CPU
-        // copies; the dynamic atlas is re-uploaded by its owner (this test).
+        // the same frame must come out identical. The owner restores the atlas and image.
+        // The backend restores the LUT, icon and dot from retained CPU copies.
         Pixels before, after;
         lossOk = render(1.0f) && Read12(ctx, target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, DXGI_FORMAT_UNKNOWN, before);
         backend.InvalidateDeviceObjects();
@@ -1443,6 +1444,7 @@ int RunDx12(const Dx12Options& o) {
             lossOk = target && backend.CreateDeviceObjects(ctx.device.Get(), ctx.queue.Get());
         }
         if (lossOk) {
+            backend.UpdateTexture(image.get(), 0, 0, 256, 256, imagePixels.data(), 256 * 4);
             backend.UpdateTexture(atlas.get(), 0, 0, LabelAtlas::kSize, LabelAtlas::kSize, labels.Pixels().data(),
                                   LabelAtlas::kSize);
             lossOk = render(1.0f) &&

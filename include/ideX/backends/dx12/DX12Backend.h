@@ -81,9 +81,9 @@ struct BackendOptions {
 //     ...release the old device, create a new one (queue, swap chain, ...)...
 //     backend.CreateDeviceObjects(newDevice, newQueue);
 //
-// The Renderer and every TexturePtr stay valid: textures made by CreateTexture() keep a CPU copy and are
-// recreated on the new device (dynamic ones come back cleared; their owner re-uploads them). Resources
-// passed to WrapTexture() belong to the host, which must wrap its new ones again.
+// Static textures keep a CPU copy by default and restore themselves. Dynamic textures and textures
+// with keepCpuCopy=false must be re-uploaded by their owner. Partial updates without a retained CPU
+// copy use only mip zero until the next complete upload. Hosts must re-wrap their own resources.
 // ===========================================================================
 class Backend final : public IRenderBackend {
 public:
