@@ -54,6 +54,7 @@ struct Theme {
     float spacing = 8.0f;
     float focusRingWidth = 2.0f;
     float scrollbarWidth = 6.0f;
+    float dragThreshold = 4.0f;  // DIPs the mouse moves with the button held before a drag and drop starts
 
     // --- Typography ---------------------------------------------------------------------
     FontPtr font;       // nullptr = Font::Default()

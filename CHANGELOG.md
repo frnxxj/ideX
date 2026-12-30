@@ -12,6 +12,18 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
   screen), Ctrl+C / Ctrl+V. `ColorFormat`, `FormatColor()`, `ParseColor()`;
   `IPlatformServices::CanPickScreenColor()` / `PickScreenColor()`; `win32::PickScreenColor()` (frozen
   fullscreen overlay with a magnifier, arrow keys move by a pixel).
+- Image loading: `ImageData` (`FromFile` / `FromMemory` through WIC with EXIF orientation and
+  `ImageDecodeOptions::maxSize`, `FromPixels`) and `Texture`, a backend-independent texture that every
+  `Renderer` uploads on first use, frees with the Texture and re-creates after a device loss.
+  `ui::Image(path)`. `ITexture::AsTexture()`, `TextureDesc::keepCpuCopy`,
+  `Renderer::Stats::texturesUploaded` / `textureCopies`.
+- Drag and drop (`ui/DragDrop.h`): `Widget::onDragStart` / `onDragEnd` / `onDragOver` / `onDrop` (and the
+  virtual `OnDrag*` hooks), `DragData`, `DragEvent`, `DropEffect`, `IsDragged()`, `IsDragOver()`,
+  `dropHighlight`, a ghost of the source under the cursor, Escape to cancel, `Theme::dragThreshold`,
+  `Context::IsDragging` / `CurrentDrag` / `DropTarget` / `BeginDrag` / `CancelDrag`. Files and text from
+  other applications through an OLE drop target: `win32::RegisterDropTarget`, `WindowDesc::acceptDrops`,
+  `AppDesc::acceptDrops`, `ImplWin32Options::acceptDrops`, `Context::OnExternalDrag*`.
+  `FrameIO::wantCaptureMouse` is true while dragging. Demo: "Drag & drop" page.
 - Text spacing like Figma: `TextSpacing` with `LineHeight` (Auto / Px / Percent / Multiple), `LetterSpacing`
   (Px / Percent) and paragraph spacing, used by `TextLayout`, `DrawList::Text` (`TextOptions::spacing`),
   `Font` measuring, `Label::spacing`, `TextBox::spacing` and `Theme::textSpacing`. `TextLine::top`,

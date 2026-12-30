@@ -11,6 +11,7 @@
 #include "ideX/render/RenderBackend.h"
 #include "ideX/render/Renderer.h"
 #include "ideX/render/Svg.h"
+#include "ideX/render/Texture.h"
 
 #include "ideX/anim/Anim.h"
 #include "ideX/anim/AnimTraits.h"
@@ -22,6 +23,7 @@
 #include "ideX/anim/Timeline.h"
 #include "ideX/anim/Tween.h"
 
+#include "ideX/ui/DragDrop.h"
 #include "ideX/ui/Context.h"
 #include "ideX/ui/Layout.h"
 #include "ideX/ui/Popup.h"

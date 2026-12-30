@@ -21,6 +21,9 @@ namespace ideX {
 struct ImplWin32Options {
     // Load Segoe UI (+ icon / symbol fallbacks) as Font::Default() when no default font is set yet.
     bool loadSystemFonts = true;
+    // Files / text dragged from other applications (Explorer, browsers) reach the UI as drag and drop
+    // (ui/DragDrop.h). Needs an STA thread; skipped when the window already has an OLE drop target.
+    bool acceptDrops = true;
 };
 
 // Opts the process into per-monitor DPI awareness (v2). Call before creating your window.

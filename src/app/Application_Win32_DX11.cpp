@@ -119,6 +119,7 @@ Application::Application(const AppDesc& desc) : impl_(std::make_unique<Impl>()) 
     wd.minSize = Vec2((float)desc.minWidth, (float)desc.minHeight);
     wd.resizable = desc.resizable;
     wd.darkTitleBar = desc.darkTitleBar;
+    wd.acceptDrops = desc.acceptDrops;
     wd.visible = false;  // shown after the first frame (no white flash)
     wd.quitOnClose = true;
     m.window = std::make_unique<win32::Window>(wd);

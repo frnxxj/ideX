@@ -10,6 +10,7 @@
 #include "platform/win32/Win32Fonts.cpp"
 #include "platform/win32/Win32Accessibility.cpp"
 #include "platform/win32/Win32ScreenColor.cpp"
+#include "platform/win32/Win32DragDrop.cpp"
 #include "impl/ideX_impl_win32.cpp"
 
 #if defined(_MSC_VER)
@@ -18,4 +19,7 @@
 #pragma comment(lib, "imm32.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "shcore.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "uuid.lib")
 #endif
