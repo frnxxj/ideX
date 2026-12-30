@@ -60,6 +60,12 @@ public:
     virtual bool TextInputCaret(Rect& /*clientDip*/) { return false; }
     // The UI context behind the sink, if any (win32::Window exposes it to UI Automation).
     virtual ui::Context* UiContext() { return nullptr; }
+    // Files / text dragged from other applications (RegisterDropTarget). Positions in client DIPs; each
+    // returns the effect accepted at that point. Optional: the defaults accept nothing.
+    virtual DropEffect OnDragEnter(const ExternalDragData& /*data*/, Vec2 /*pos*/, KeyMods /*mods*/) { return DropEffect::None; }
+    virtual DropEffect OnDragOver(Vec2 /*pos*/, KeyMods /*mods*/) { return DropEffect::None; }
+    virtual void OnDragLeave() {}
+    virtual DropEffect OnDrop(Vec2 /*pos*/, KeyMods /*mods*/) { return DropEffect::None; }
 };
 
 // Adapts any object with the Context methods (e.g. ui::Context) to IInputSink.
@@ -87,6 +93,21 @@ public:
     ui::Context* UiContext() override {
         if constexpr (std::is_same_v<Ctx, ui::Context>) return &ctx_;
         else return nullptr;
+    }
+    DropEffect OnDragEnter(const ExternalDragData& data, Vec2 pos, KeyMods mods) override {
+        if constexpr (requires { ctx_.OnExternalDragEnter(data, pos, mods); }) return ctx_.OnExternalDragEnter(data, pos, mods);
+        else return DropEffect::None;
+    }
+    DropEffect OnDragOver(Vec2 pos, KeyMods mods) override {
+        if constexpr (requires { ctx_.OnExternalDragOver(pos, mods); }) return ctx_.OnExternalDragOver(pos, mods);
+        else return DropEffect::None;
+    }
+    void OnDragLeave() override {
+        if constexpr (requires { ctx_.OnExternalDragLeave(); }) ctx_.OnExternalDragLeave();
+    }
+    DropEffect OnDrop(Vec2 pos, KeyMods mods) override {
+        if constexpr (requires { ctx_.OnExternalDrop(pos, mods); }) return ctx_.OnExternalDrop(pos, mods);
+        else return DropEffect::None;
     }
 
 private:
@@ -137,6 +158,18 @@ bool HandleImeMessage(Ctx& ctx, HWND__* hwnd, unsigned msg, WParam wp, LParam lp
 void ResetInputState(HWND__* hwnd);
 
 // ---------------------------------------------------------------------------
+// Drag and drop from other applications (OLE): files from Explorer, text from browsers and editors.
+// Registers `hwnd` as a drop target that forwards to the sink returned by `sink` (looked up on every
+// event, nullptr = refuse): IInputSink::OnDragEnter / OnDragOver / OnDragLeave / OnDrop. The Windows
+// drag image (Explorer's thumbnail) is shown over the window. Initialises OLE on the calling thread,
+// which must be the window's thread and single-threaded (STA). Returns false when the window cannot
+// be registered (for example it already has a drop target of its own). win32::Window does this itself
+// (WindowDesc::acceptDrops), as does ImplWin32_Init. Revoke before the window is destroyed.
+// ---------------------------------------------------------------------------
+bool RegisterDropTarget(HWND__* hwnd, std::function<IInputSink*()> sink);
+void RevokeDropTarget(HWND__* hwnd);
+
+// ---------------------------------------------------------------------------
 // IPlatformServices for Win32: cursors, UTF-8 clipboard, QPC time.
 // ---------------------------------------------------------------------------
 class PlatformServices final : public IPlatformServices {
@@ -164,6 +197,7 @@ struct WindowDesc {
     bool darkTitleBar = true;
     bool visible = true;           // show right away (otherwise call Show())
     bool quitOnClose = true;       // PostQuitMessage when the window is destroyed
+    bool acceptDrops = true;       // files / text dragged from other applications (RegisterDropTarget)
 };
 
 class Window : NonCopyable {

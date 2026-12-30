@@ -1633,6 +1633,207 @@ TEST(Text_SpacingLabelAndTextBox) {
     CHECK_NEAR(tb->ContentRect().h, 72.0f, 0.5f);  // visibleLines x line height
 }
 
+// ===========================================================================
+// Drag and drop
+// ===========================================================================
+namespace {
+
+// Source `a` (left) and target `b` (right) in a row; `b` accepts "card" drags (Ctrl = copy).
+struct DragFixture : Fixture {
+    Widget* a;
+    Widget* b;
+    int drops = 0;
+    int droppedValue = 0;
+    int ends = 0;
+    DropEffect endEffect = DropEffect::Copy;
+    bool accept = true;
+
+    DragFixture() {
+        root->layout.Row().Gap(20.0f);
+        a = Box(root, 100, 100);
+        b = Box(root, 100, 100);
+        a->onDragStart = [](DragData& d) {
+            d.type = "card";
+            d.value = 7;
+            return true;
+        };
+        a->onDragEnd = [this](const DragData& d, DropEffect e) {
+            ++ends;
+            endEffect = e;
+            CHECK(d.Is("card"));
+        };
+        b->onDragOver = [this](const DragEvent& e) {
+            if (!accept || !e.data.Is("card")) return DropEffect::None;
+            return e.mods.ctrl ? DropEffect::Copy : DropEffect::Move;
+        };
+        b->onDrop = [this](const DragEvent& e) {
+            ++drops;
+            droppedValue = std::any_cast<int>(e.data.value);
+        };
+        Frame();
+    }
+    Vec2 A() const { return a->Bounds().Center(); }
+    Vec2 B() const { return b->Bounds().Center(); }
+};
+
+} // namespace
+
+TEST(DragDrop_MoveBetweenWidgets) {
+    DragFixture f;
+    f.Down(f.A());
+    f.Move(f.A() + Vec2{2.0f, 0.0f});  // below the threshold: still a press
+    CHECK(!f.ctx.IsDragging());
+    f.Move(f.A() + Vec2{10.0f, 0.0f});
+    CHECK(f.ctx.IsDragging());
+    if (!(f.ctx.IsDragging())) return;
+    CHECK(f.a->IsDragged());
+    CHECK(f.ctx.CurrentDrag()->source == f.a);
+    CHECK(f.ctx.DropTarget() == nullptr);  // over the source, which accepts nothing
+    CHECK(f.platform.cursor == Cursor::NotAllowed);
+    CHECK(f.ctx.HoveredWidget() == nullptr);  // nothing is hovered while dragging
+
+    f.Move(f.B());
+    CHECK(f.ctx.DropTarget() == f.b);
+    CHECK(f.b->IsDragOver());
+    CHECK(f.ctx.CurrentDropEffect() == DropEffect::Move);
+    CHECK(f.platform.cursor == Cursor::Arrow);
+    f.Frame();  // renders the ghost and the drop highlight
+    CHECK(f.ctx.DropTarget() == f.b);
+
+    f.Up(f.B());
+    CHECK(!f.ctx.IsDragging());
+    CHECK(f.drops == 1 && f.droppedValue == 7);
+    CHECK(f.ends == 1 && f.endEffect == DropEffect::Move);
+    CHECK(!f.a->IsDragged() && !f.b->IsDragOver());
+    CHECK(f.ctx.HoveredWidget() == f.b);  // hover comes back after the drop
+}
+
+TEST(DragDrop_ModifiersRejectionAndEscape) {
+    DragFixture f;
+    f.Down(f.A());
+    f.Move(f.B());
+    CHECK(f.ctx.DropTarget() == f.b);
+    if (!(f.ctx.DropTarget() == f.b)) return;
+    f.ctx.OnKey(Key::LeftCtrl, true, false, Ctrl());  // Ctrl switches move -> copy while hovering
+    CHECK(f.ctx.CurrentDropEffect() == DropEffect::Copy);
+    f.ctx.OnKey(Key::LeftCtrl, false, false, {});
+    CHECK(f.ctx.CurrentDropEffect() == DropEffect::Move);
+
+    f.ctx.OnKey(Key::Escape, true, false, {});
+    CHECK(!f.ctx.IsDragging());
+    CHECK(f.ends == 1 && f.endEffect == DropEffect::None);
+    f.Up(f.B());
+    CHECK(f.drops == 0);
+
+    // A target that refuses: released over it, nothing is dropped.
+    f.accept = false;
+    f.Down(f.A());
+    f.Move(f.B());
+    CHECK(f.ctx.IsDragging() && f.ctx.DropTarget() == nullptr);
+    f.Up(f.B());
+    CHECK(f.drops == 0 && f.ends == 2 && f.endEffect == DropEffect::None);
+}
+
+TEST(DragDrop_NoClickAfterDragAndCapturingChildren) {
+    DragFixture f;
+    int clicks = 0;
+    f.a->onClick = [&] { ++clicks; };  // a clickable card still drags
+    f.Down(f.A());
+    f.Move(f.A() + Vec2{0.0f, 20.0f});
+    CHECK(f.ctx.IsDragging());
+    f.Up(f.A());
+    CHECK(clicks == 0 && f.ends == 1);
+    f.Click(f.A());
+    CHECK(clicks == 1);
+
+    // A child that takes the press (here: clickable) owns the gesture: dragging from it does not drag
+    // the card. Plain children (labels, icons) do not take the press: dragging from them drags the card.
+    f.a->layout.padding = EdgeInsets(10.0f);
+    auto* button = f.a->Add<Widget>();
+    button->layout.width = 30;
+    button->layout.height = 30;
+    int buttonClicks = 0;
+    button->onClick = [&] { ++buttonClicks; };
+    auto* label = f.a->Add<Widget>();
+    label->layout.width = 30;
+    label->layout.height = 30;
+    f.Frame();
+    f.Down(button->Bounds().Center());
+    f.Move(f.B());
+    CHECK(!f.ctx.IsDragging());
+    f.Up(f.B());
+    f.Down(label->Bounds().Center());
+    f.Move(f.B());
+    CHECK(f.ctx.IsDragging() && f.ctx.CurrentDrag()->source == f.a);
+    f.Up(f.B());
+    CHECK(f.drops == 1 && buttonClicks == 0);
+}
+
+TEST(DragDrop_TargetBubblesAndSourceRemoval) {
+    DragFixture f;
+    // A child of the target that accepts nothing: the drop goes to its accepting parent.
+    auto* inner = f.b->Add<Widget>();
+    inner->layout.width = Length::Fill();
+    inner->layout.height = Length::Fill();
+    f.Frame();
+    // The drop moves the card: the target removes the source; the source still hears about the result.
+    f.b->onDrop = [&](const DragEvent& e) {
+        ++f.drops;
+        e.data.source->Remove();
+    };
+    f.Down(f.A());
+    f.Move(inner->Bounds().Center());
+    CHECK(f.ctx.DropTarget() == f.b);
+    f.Up(inner->Bounds().Center());
+    CHECK(f.drops == 1 && f.ends == 1 && f.endEffect == DropEffect::Move);
+    f.Frame();
+    CHECK(f.root->ChildCount() == 1);  // the source is gone, nothing dangles
+    f.Move({5.0f, 5.0f});
+    f.Frame();
+}
+
+TEST(DragDrop_SourceRemovedDuringDrag) {
+    DragFixture f;
+    f.Down(f.A());
+    f.Move(f.B());
+    CHECK(f.ctx.IsDragging());
+    if (!(f.ctx.IsDragging())) return;
+    f.a->Remove();
+    f.Frame();  // destroyed: the drag continues without a source or ghost
+    CHECK(f.ctx.IsDragging() && f.ctx.CurrentDrag()->source == nullptr);
+    f.Up(f.B());
+    CHECK(f.drops == 1 && f.ends == 0);
+}
+
+TEST(DragDrop_ExternalFiles) {
+    DragFixture f;
+    std::vector<std::string> got;
+    f.b->onDragOver = [](const DragEvent& e) { return e.external && e.data.HasFiles() ? DropEffect::Copy : DropEffect::None; };
+    f.b->onDrop = [&](const DragEvent& e) { got = e.data.files; };
+
+    ExternalDragData data;
+    data.files = {"C:/photos/a.png", "C:/photos/b.jpg"};
+    CHECK(f.ctx.OnExternalDragEnter(data, f.A(), {}) == DropEffect::None);
+    CHECK(f.ctx.IsDragging());
+    if (!(f.ctx.IsDragging())) return;
+    CHECK(f.ctx.CurrentDrag()->Is(kDragFiles) && f.ctx.CurrentDrag()->source == nullptr);
+    CHECK(f.ctx.OnExternalDragOver(f.B(), {}) == DropEffect::Copy);
+    CHECK(f.b->IsDragOver());
+    f.Frame();
+    CHECK(f.ctx.OnExternalDrop(f.B(), {}) == DropEffect::Copy);
+    CHECK(got.size() == 2 && got[1] == "C:/photos/b.jpg");
+    CHECK(!f.ctx.IsDragging() && !f.b->IsDragOver());
+
+    // Text that leaves the window again.
+    ExternalDragData text;
+    text.text = "hello";
+    CHECK(f.ctx.OnExternalDragEnter(text, f.B(), {}) == DropEffect::None);  // b wants files only
+    CHECK(f.ctx.CurrentDrag()->Is(kDragText) && f.ctx.CurrentDrag()->text == "hello");
+    f.ctx.OnExternalDragLeave();
+    CHECK(!f.ctx.IsDragging());
+    CHECK(f.ctx.OnExternalDragOver(f.B(), {}) == DropEffect::None);  // no drag: ignored
+}
+
 int main() {
     Font::SetDefault(Font::LoadFromMemory({}));
     return RunAllTests();

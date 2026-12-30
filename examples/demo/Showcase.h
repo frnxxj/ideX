@@ -11,6 +11,7 @@ void BuildEffectsPage(ideX::ui::Widget* page);
 void BuildAnimationsPage(ideX::ui::Widget* page);
 void BuildSvgPage(ideX::ui::Widget* page);
 void BuildControlsPage(ideX::ui::Widget* page, ideX::ui::Context& ctx);
+void BuildDragDropPage(ideX::ui::Widget* page);
 
 // Card with a title, used by every page.
 ideX::ui::Widget* Card(ideX::ui::Widget* parent, std::string_view title, std::string_view subtitle = {});

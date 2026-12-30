@@ -11,6 +11,7 @@
 #include "ideX/render/Paint.h"
 #include "ideX/render/Path.h"
 #include "ideX/render/Svg.h"
+#include "ideX/render/Texture.h"
 
 #include "ideX/anim/Anim.h"
 

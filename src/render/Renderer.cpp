@@ -2,6 +2,9 @@
 
 #include "FontSystem.h"
 
+#include "ideX/render/Texture.h"
+
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <unordered_map>
@@ -83,6 +86,20 @@ bool SameGradientStops(const GradientData& a, const GradientData& b) {
     return true;
 }
 
+// A Renderer's GPU copy of one ideX::Texture.
+struct TextureCopy {
+    TexturePtr gpu;
+    u64 version = 0;  // Texture::Version() it was made from
+};
+using TextureCopies = std::unordered_map<u64, TextureCopy>;
+
+// The copies of every live Renderer, so a destroyed Texture frees its GPU copies everywhere. Never
+// destroyed: Textures may outlive static destruction order.
+std::vector<TextureCopies*>& LiveTextureCopies() {
+    static auto* list = new std::vector<TextureCopies*>();
+    return *list;
+}
+
 } // namespace
 
 void Renderer::RasterizeGradient(const GradientData& g, u32 out[256]) {
@@ -131,6 +148,9 @@ struct Renderer::Impl {
     bool wantsRedraw = false;
     u64 atlasVersion = 0;  // FontSystem::Version() of the last atlas upload
 
+    TextureCopies textureCopies;  // GPU copies of CPU textures (ideX::Texture), by Texture::Id()
+    u32 texturesUploaded = 0;  // this frame
+
     // Merged frame data.
     std::vector<DrawVertex> vertices;
     std::vector<u32> indices;
@@ -139,7 +159,47 @@ struct Renderer::Impl {
     std::vector<u32> layerStack;  // indices of open PushLayer commands
     Stats stats;
 
-    explicit Impl(IRenderBackend& b) : backend(b) {}
+    explicit Impl(IRenderBackend& b) : backend(b) { LiveTextureCopies().push_back(&textureCopies); }
+    ~Impl() { std::erase(LiveTextureCopies(), &textureCopies); }
+
+    // This renderer's GPU copy of a CPU texture: uploaded on first use and again after Texture::SetImage().
+    // nullptr when the backend could not create it.
+    ITexture* ResolveTexture(const Texture& t) {
+        TextureCopy& copy = textureCopies[t.Id()];
+        if (!copy.gpu || copy.version != t.Version()) {
+            const ImageData& img = t.Image();
+            TextureDesc d;
+            d.width = img.width;
+            d.height = img.height;
+            d.format = TextureFormat::RGBA8;
+            d.keepCpuCopy = false;  // the Texture has the pixels; InvalidateDeviceObjects() drops this copy
+            copy.gpu = backend.CreateTexture(d, img.pixels.data(), u32(img.width) * 4u);
+            copy.version = t.Version();
+            ++texturesUploaded;
+        }
+        return copy.gpu.get();
+    }
+
+    // Swaps CPU textures in the frame's draw commands for this renderer's GPU copies (the commands are
+    // copied into `cmds` first when they still point into a DrawList). Commands whose texture could not be
+    // created draw nothing.
+    void ResolveTextures(RenderFrame& out) {
+        bool any = false;
+        for (u32 i = 0; i < out.cmdCount && !any; ++i)
+            any = out.cmds[i].type == DrawCmdType::Draw && out.cmds[i].texture && out.cmds[i].texture->AsTexture();
+        if (!any) return;
+        if (out.cmds != cmds.data()) {
+            cmds.assign(out.cmds, out.cmds + out.cmdCount);
+            out.cmds = cmds.data();
+        }
+        for (DrawCmd& c : cmds) {
+            if (c.type != DrawCmdType::Draw || !c.texture) continue;
+            if (const Texture* t = c.texture->AsTexture()) {
+                c.texture = ResolveTexture(*t);
+                if (!c.texture) c.indexCount = 0;
+            }
+        }
+    }
 
     int AcquireRow(const GradientData& g) {
         u64 h = HashGradient(g);
@@ -295,6 +355,7 @@ bool Renderer::WantsRedraw() const { return impl_->wantsRedraw; }
 void Renderer::InvalidateDeviceObjects() {
     impl_->atlas.reset();
     impl_->lut.reset();
+    impl_->textureCopies.clear();
 }
 
 void Renderer::Render(const DrawList& list, int targetWidth, int targetHeight, float pixelScale,
@@ -359,6 +420,8 @@ void Renderer::Render(std::span<const DrawList* const> lists, int targetWidth, i
         frame.cmdCount = u32(im.cmds.size());
     }
     im.UploadLut();
+    im.texturesUploaded = 0;
+    im.ResolveTextures(frame);
 
     frame.fontAtlas = im.atlas.get();
     frame.gradientLut = im.lut.get();
@@ -377,6 +440,8 @@ void Renderer::Render(std::span<const DrawList* const> lists, int targetWidth, i
     for (u32 i = 0; i < frame.cmdCount; ++i)
         if (frame.cmds[i].type == DrawCmdType::Draw) ++st.drawCalls;
     st.gradients = im.rowsThisFrame;
+    st.texturesUploaded = im.texturesUploaded;
+    st.textureCopies = u32(im.textureCopies.size());
 
     im.backend.Execute(frame);
 
@@ -384,6 +449,10 @@ void Renderer::Render(std::span<const DrawList* const> lists, int targetWidth, i
     // frame (the atlas grows in NewFrame()) and start a new LRU frame for glyph eviction.
     im.wantsRedraw = FontSystem::Get().Full();
     FontSystem::Get().NewFrame();
+}
+
+void ReleaseTextureCopies(u64 textureId) {
+    for (TextureCopies* copies : LiveTextureCopies()) copies->erase(textureId);
 }
 
 } // namespace ideX

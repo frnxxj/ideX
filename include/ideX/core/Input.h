@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ideX {
 
@@ -48,6 +49,15 @@ struct CompositionEvent {
     Type type = Type::Update;
     std::string text;  // UTF-8 composition string (empty for Start / End)
     size_t caret = 0;  // caret byte offset inside `text`
+};
+
+// What a drop does with the dragged data (the target decides; the source learns the result).
+enum class DropEffect : u8 { None, Copy, Move, Link };
+
+// Contents of a drag coming from another application (OS drag and drop: Explorer, a browser, an editor).
+struct ExternalDragData {
+    std::vector<std::string> files;  // UTF-8 paths
+    std::string text;                // UTF-8 text (when no files are dragged)
 };
 
 // Services the UI asks from the host platform (cursor, clipboard, ...).

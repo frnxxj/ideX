@@ -68,6 +68,7 @@ int main(int argc, char** argv) {
     demo::BuildEffectsPage(tabs->AddTab("Effects"));
     demo::BuildAnimationsPage(tabs->AddTab("Animations"));
     demo::BuildSvgPage(tabs->AddTab("SVG"));
+    demo::BuildDragDropPage(tabs->AddTab("Drag & drop"));
     const char* screenshot = nullptr;
     int shotFrames = 90;
     for (int i = 1; i + 1 < argc; ++i) {
