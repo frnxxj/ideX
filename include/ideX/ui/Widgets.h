@@ -7,6 +7,7 @@
 #include "widgets/ComboBox.h"
 #include "widgets/ControlState.h"
 #include "widgets/Dialog.h"
+#include "widgets/DockSpace.h"
 #include "widgets/Image.h"
 #include "widgets/Label.h"
 #include "widgets/Menu.h"

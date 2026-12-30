@@ -2,6 +2,7 @@
 // translation unit. Add to your project together with ideX_freetype.c, ideX_harfbuzz.cpp and the backend
 // files you need:
 //   ideX_win32.cpp  (Win32 platform + ImGui-style impl)
+//   ideX_glfw.cpp   (optional GLFW platform adapter, link GLFW 3.4+)
 //   ideX_dx11.cpp   (Direct3D 11 renderer + ImGui-style impl)
 //   ideX_dx12.cpp   (Direct3D 12 renderer + ImGui-style impl)
 //   ideX_app.cpp    (optional: ideX::Application, a ready-made window + device + UI)
@@ -39,6 +40,7 @@
 #include "ui/widgets/ColorPicker.cpp"
 #include "ui/widgets/ComboBox.cpp"
 #include "ui/widgets/Dialog.cpp"
+#include "ui/widgets/DockSpace.cpp"
 #include "ui/widgets/Image.cpp"
 #include "ui/widgets/Label.cpp"
 #include "ui/widgets/Menu.cpp"

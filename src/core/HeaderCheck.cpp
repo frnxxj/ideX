@@ -35,6 +35,7 @@
 #include "ideX/ui/widgets/Checkbox.h"
 #include "ideX/ui/widgets/ComboBox.h"
 #include "ideX/ui/widgets/ControlState.h"
+#include "ideX/ui/widgets/DockSpace.h"
 #include "ideX/ui/widgets/Image.h"
 #include "ideX/ui/widgets/Label.h"
 #include "ideX/ui/widgets/Panel.h"
