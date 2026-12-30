@@ -119,6 +119,8 @@ public:
     ~Font();
 
     // Glyphs missing from this font are looked up in fallbacks (icons, symbols, CJK, ...).
+    // Shared across faces to include nested changes in fallback chains.
+    static u64 FallbackRevision();
     void AddFallback(FontPtr fallback);
 
     const std::string& FamilyName() const;
@@ -186,7 +188,8 @@ public:
 
     bool Matches(const FontPtr& font, float size, std::string_view text, float maxWidth,
                  const TextSpacing& spacing = {}) const {
-        return font_ == font && size_ == size && maxWidth_ == maxWidth && spacing_ == spacing && text_ == text;
+        return font_ == font && (!font || fallbackRevision_ == Font::FallbackRevision()) &&
+               size_ == size && maxWidth_ == maxWidth && spacing_ == spacing && text_ == text;
     }
     const FontPtr& GetFont() const { return font_; }
     float FontSize() const { return size_; }
@@ -212,6 +215,7 @@ public:
     size_t HitTest(float x, size_t line = 0) const;
 
 private:
+    u64 fallbackRevision_ = 0;
     FontPtr font_;
     float size_ = 0.0f;
     float maxWidth_ = 0.0f;

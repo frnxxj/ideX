@@ -4,6 +4,7 @@
 #include "ideX/ui/Context.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <numeric>
@@ -13,10 +14,17 @@ namespace {
 constexpr float kCellPadX = 10.0f;
 constexpr float kSeparatorGrab = 5.0f;
 
-double TableNumber(const std::string& s) {
+struct NumericKey {
+    double value = 0;
+    bool valid = false;
+};
+
+NumericKey TableNumber(const std::string& s) {
     char* end = nullptr;
-    double v = std::strtod(s.c_str(), &end);
-    return end == s.c_str() ? 0.0 : v;
+    const double v = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() || !std::isfinite(v)) return {};
+    while (*end && std::isspace(static_cast<unsigned char>(*end))) ++end;
+    return {v, end == s.data() + s.size()};
 }
 } // namespace
 
@@ -37,7 +45,7 @@ void Table::EnsureOrder() {
 }
 
 void Table::Refresh() {
-    int selData = selected_ >= 0 && size_t(selected_) < order_.size() ? int(order_[size_t(selected_)]) : -1;
+    const size_t selData = selected_ >= 0 ? DataRow(size_t(selected_)) : rows.size();
     order_.resize(rows.size());
     std::iota(order_.begin(), order_.end(), size_t(0));
     if (sortColumn_ >= 0 && sortColumn_ < int(columns.size())) {
@@ -47,16 +55,23 @@ void Table::Refresh() {
             static const std::string empty;
             return size_t(col) < rows[r].size() ? rows[r][size_t(col)] : empty;
         };
-        auto less = [&](size_t a, size_t b) {
+        std::vector<NumericKey> keys;
+        if (numeric && !compare) {
+            keys.reserve(rows.size());
+            for (size_t r = 0; r < rows.size(); ++r) keys.push_back(TableNumber(cell(r)));
+        }
+        std::stable_sort(order_.begin(), order_.end(), [&](size_t a, size_t b) {
+            if (!ascending_) std::swap(a, b);
             if (compare) return compare(a, b, col);
-            if (numeric) return TableNumber(cell(a)) < TableNumber(cell(b));
-            return cell(a) < cell(b);
-        };
-        if (ascending_) std::stable_sort(order_.begin(), order_.end(), less);
-        else std::stable_sort(order_.begin(), order_.end(), [&](size_t a, size_t b) { return less(b, a); });
+            if (keys.empty()) return cell(a) < cell(b);
+            const auto& x = keys[a];
+            const auto& y = keys[b];
+            if (x.valid != y.valid) return ascending_ ? x.valid : y.valid;
+            return x.valid && x.value < y.value;
+        });
     }
-    if (selData >= 0) {
-        auto it = std::find(order_.begin(), order_.end(), size_t(selData));
+    if (selected_ >= 0) {
+        auto it = std::find(order_.begin(), order_.end(), selData);
         selected_ = it == order_.end() ? -1 : int(it - order_.begin());
     }
     Invalidate();
@@ -117,7 +132,7 @@ void Table::PaintHeader(DrawList& dl, const Rect& r) {
     dl.FillRect({r.x, r.Bottom() - 1.0f, r.w, 1.0f}, t.border);
     dl.PushClipRect(r);
     float x = r.x;
-    for (size_t i = 0; i < columns.size(); ++i) {
+    for (size_t i = 0; i < columns.size() && x < r.Right(); ++i) {
         const Column& col = columns[i];
         Rect cell{x, r.y, col.width, r.h};
         if (int(i) == pressedHeader_) dl.FillRect(cell, t.hoverOverlay);
@@ -146,7 +161,7 @@ void Table::PaintRow(DrawList& dl, size_t row, const Rect& r, const RowState& s)
     const auto& data = rows[DataRow(row)];
     if (row % 2 == 1) dl.FillRect(r, t.hoverOverlay.MultiplyAlpha(0.35f));
     float x = r.x;
-    for (size_t i = 0; i < columns.size(); ++i) {
+    for (size_t i = 0; i < columns.size() && x < r.Right(); ++i) {
         const Column& col = columns[i];
         Rect cell{x, r.y, col.width, r.h};
         if (i < data.size())

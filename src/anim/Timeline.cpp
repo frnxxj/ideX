@@ -50,6 +50,7 @@ Timeline& Timeline::Label(std::string name, float time) {
     for (LabelEntry& l : labels_) {
         if (l.name == name) {
             l.time = time;
+            end_ = std::max(end_, time);
             return *this;
         }
     }
@@ -167,15 +168,23 @@ void Timeline::SeekInternal(float time, bool fireCalls) {
         if (iter == iter_) {
             FireCalls(local_, local);
         } else {
-            // Crossed an iteration boundary: finish the previous iteration, then start the new one.
-            bool forward = direction_ > 0.0f;
-            bool prevAscending = forward != (yoyo_ && (iter_ & 1));
-            bool newAscending = forward != (yoyo_ && (iter & 1));
-            FireCalls(local_, prevAscending ? end_ : 0.0f);
-            float entry = newAscending ? 0.0f : end_;
-            for (const CallEntry& c : calls_)
-                if (c.time == entry && c.fn) c.fn();
-            FireCalls(entry, local);
+            // Visit every crossed interval. A yoyo turn shares the preceding endpoint.
+            const int step = iter > iter_ ? 1 : -1;
+            const bool bounce = yoyo_;
+            const float length = end_;
+            float from = local_;
+            for (int i = iter_;; i += step) {
+                const bool ascending = (step > 0) != (bounce && (i & 1));
+                if (i != iter_) {
+                    from = ascending ? 0.0f : length;
+                    if (!bounce) {
+                        for (size_t j = 0, n = calls_.size(); j < n && j < calls_.size(); ++j)
+                            if (calls_[j].time == from && calls_[j].fn) calls_[j].fn();
+                    }
+                }
+                FireCalls(from, i == iter ? local : (ascending ? length : 0.0f));
+                if (i == iter || calls_.empty()) break;
+            }
         }
     }
     time_ = time;

@@ -61,6 +61,45 @@ u8 Channel(u32 texel, int c) { return u8(texel >> (c * 8)); }
 
 } // namespace
 
+TEST(GradientCapacityAndSparseUpdates) {
+    MockBackend backend;
+    Renderer renderer(backend);
+    auto add = [](DrawList& dl, int key) {
+        dl.FillRect({0, 0, 10, 10}, Paint::Horizontal(Color(float(key) / 512.0f, 0, 0), Colors::Blue));
+    };
+    DrawList dl;
+    for (int i = 0; i < 255; ++i) add(dl, i);
+    renderer.Render(dl, 10, 10, 1);
+    CHECK(renderer.LastStats().gradients == 255 && renderer.LastStats().lutUploadCalls == 1);
+    add(dl, 255);
+    renderer.Render(dl, 10, 10, 1);
+    CHECK(renderer.LastStats().gradients == 256 && renderer.LastStats().gradientFallbacks == 0);
+    add(dl, 256);
+    add(dl, 255);
+    backend.updates.clear();
+    renderer.Render(dl, 10, 10, 1);
+    REQUIRE(backend.prims.size() == 258);
+    CHECK(renderer.LastStats().gradientFallbacks == 1 && renderer.LastStats().lutUploadCalls == 0);
+    for (const auto& u : backend.updates) CHECK(u.texture != renderer.GradientLut());
+    for (u32 i = 0; i < 256; ++i) CHECK(backend.prims[i].info[2] == i);
+    CHECK(backend.prims[256].info[1] == u32(PaintType::Solid));
+    CHECK(backend.prims[256].info[2] == 0);
+    CHECK_NEAR(backend.prims[256].color[0], 0.5f, 1e-6f);
+    CHECK(backend.prims[257].info[2] == 255);
+
+    // Touch the middle rows before inserting two new keys, evicting rows 0 and 255.
+    DrawList sparse;
+    for (int i = 1; i < 255; ++i) add(sparse, i);
+    add(sparse, 257);
+    add(sparse, 258);
+    renderer.Render(sparse, 10, 10, 1);
+    const auto& stats = renderer.LastStats();
+    CHECK(stats.lutRowsChanged == 2 && stats.lutRowsUploaded == 2 && stats.lutUploadCalls == 2);
+    CHECK(stats.gradientFallbacks == 0);
+    renderer.Render(sparse, 10, 10, 1);
+    CHECK(renderer.LastStats().lutRowsChanged == 0 && renderer.LastStats().lutUploadCalls == 0);
+}
+
 TEST(RendererMergesLists) {
     MockBackend backend;
     Renderer renderer(backend);

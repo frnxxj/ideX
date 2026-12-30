@@ -2,6 +2,7 @@
 
 #include "ControlState.h"
 
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -36,7 +37,9 @@ public:
     int visibleLines = 4;   // multiline: rows shown when the height is Auto
     bool password = false;
     u32 passwordChar = 0x2022;  // bullet
-    size_t undoLimit = 200;     // undo steps kept
+    // Combined undo and redo limits, enforced on edit, Undo and Redo. Zero disables history.
+    size_t undoLimit = 200;
+    size_t undoByteLimit = 32u * 1024u * 1024u;  // UTF-8 snapshot payload, excluding the current text
     bool frameless = false;     // no background / border / focus glow (embedded in other controls)
     // Line height and letter spacing (rows have a uniform height, so paragraph spacing is not used).
     // nullopt = Theme::textSpacing.
@@ -54,8 +57,8 @@ public:
     std::string SelectedText() const;
     void InsertText(std::string_view s);  // replaces the selection (one undo step)
 
-    bool CanUndo() const { return !undo_.empty(); }
-    bool CanRedo() const { return !redo_.empty(); }
+    bool CanUndo() const { return historyPos_ != 0; }
+    bool CanRedo() const { return historyPos_ < history_.size(); }
     void Undo();
     void Redo();
 
@@ -129,6 +132,8 @@ private:
     void DeleteSelection();
     void Erase(size_t from, size_t to);
     void BeginEdit(EditKind kind);
+    void TrimHistory();
+    void RestoreHistory(bool redo);
     void Changed();
     void RestartBlink();
     std::string Clamped(std::string_view s) const;  // filtered for single-line, cut to maxLength
@@ -159,14 +164,17 @@ private:
     bool layoutDirty_ = true;
     float layoutWidth_ = -1.0f;
     float layoutSize_ = 0.0f;
+    u64 layoutFallbackRevision_ = 0;
     const void* layoutFont_ = nullptr;
     TextSpacing layoutSpacing_;
     u32 layoutFlags_ = 0;
     float contentW_ = 0.0f;
 
     // Undo.
-    std::vector<Snapshot> undo_;
-    std::vector<Snapshot> redo_;
+    // States before the cursor are undo steps, states after it are redo steps.
+    std::deque<Snapshot> history_;
+    size_t historyPos_ = 0;
+    size_t historyBytes_ = 0;
     EditKind lastEdit_ = EditKind::None;
     size_t lastEditCaret_ = 0;
     bool lastTypedSpace_ = false;

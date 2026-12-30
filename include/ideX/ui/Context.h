@@ -221,6 +221,7 @@ private:
     double tooltipWarmUntil_ = 0.0;
 
     bool dirty_ = true;
+    u64 layoutFallbackRevision_ = 0;
     bool frameRequested_ = false;
     double wakeAt_ = -1.0;
     double time_ = 0.0;

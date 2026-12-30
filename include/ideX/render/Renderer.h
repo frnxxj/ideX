@@ -33,6 +33,10 @@ public:
         u32 cmds = 0;
         u32 drawCalls = 0;
         u32 gradients = 0;  // LUT rows referenced this frame
+        u32 gradientFallbacks = 0;  // overflow primitives rendered with their first stop
+        u32 lutRowsChanged = 0;
+        u32 lutRowsUploaded = 0;
+        u32 lutUploadCalls = 0;
         u32 texturesUploaded = 0;  // ideX::Texture copies created / refreshed this frame
         u32 textureCopies = 0;     // ideX::Texture copies this renderer holds
     };

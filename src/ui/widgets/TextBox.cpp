@@ -129,12 +129,13 @@ void TextBox::EnsureLayout() {
     const u32 flags = (password ? 1u : 0u) | (multiline ? 2u : 0u) | (wrap ? 4u : 0u) | (passwordChar << 3);
     const TextSpacing sp = Spacing();
     if (!layoutDirty_ && width == layoutWidth_ && size == layoutSize_ && font.get() == layoutFont_ && flags == layoutFlags_ &&
-        sp == layoutSpacing_)
+        sp == layoutSpacing_ && layoutFallbackRevision_ == Font::FallbackRevision())
         return;
     layoutDirty_ = false;
     layoutFlags_ = flags;
     layoutWidth_ = width;
     layoutSize_ = size;
+    layoutFallbackRevision_ = Font::FallbackRevision();
     layoutFont_ = font.get();
     layoutSpacing_ = sp;
 
@@ -154,12 +155,14 @@ void TextBox::EnsureLayout() {
         view_.insert(at, comp_);
     }
 
+    contentW_ = 0.0f;
     lines_.clear();
     if (multiline && !password) {
         static thread_local std::vector<TextLine> broken;
         if (font) font->BreakLines(view_, size, width, broken, Spacing());
         else TbBreakNoFont(view_, size * kNoFontAdvance, width, broken);
         for (size_t i = 0; i < broken.size(); ++i) {
+            if (!Wraps()) contentW_ = std::max(contentW_, broken[i].width);
             Line l;
             l.begin = broken[i].begin;
             l.end = broken[i].end;
@@ -168,11 +171,10 @@ void TextBox::EnsureLayout() {
             lines_.push_back(l);
         }
     }
-    if (lines_.empty()) lines_.push_back({0, view_.size(), view_.size() + 1, false});
-
-    contentW_ = 0.0f;
-    if (!Wraps())
-        for (size_t i = 0; i < lines_.size(); ++i) contentW_ = std::max(contentW_, XOfView(lines_[i].end));
+    if (lines_.empty()) {
+        lines_.push_back({0, view_.size(), view_.size() + 1, false});
+        if (!Wraps()) contentW_ = XOfView(view_.size());
+    }
 }
 
 size_t TextBox::LineOfView(size_t v) const {
@@ -266,8 +268,8 @@ size_t TextBox::WordRight(size_t from) const {
 void TextBox::SetText(std::string text, bool notify) {
     composing_ = false;
     comp_.clear();
-    undo_.clear();
-    redo_.clear();
+    history_.clear();
+    historyPos_ = historyBytes_ = 0;
     lastEdit_ = EditKind::None;
     if (text == text_) return;
     text_ = std::move(text);
@@ -337,11 +339,33 @@ std::string TextBox::Clamped(std::string_view s) const {
 // erasing at the caret form one undo step.
 void TextBox::BeginEdit(EditKind kind) {
     bool coalesce = kind != EditKind::Other && kind == lastEdit_ && caret_ == lastEditCaret_ && !HasSelection();
-    if (!coalesce) {
-        undo_.push_back({text_, caret_, anchor_});
-        if (undo_.size() > std::max<size_t>(1, undoLimit)) undo_.erase(undo_.begin());
+    while (CanRedo()) {
+        historyBytes_ -= history_.back().text.size();
+        history_.pop_back();
     }
-    redo_.clear();
+    if (!coalesce) {
+        if (!undoLimit || !undoByteLimit || text_.size() > undoByteLimit) {
+            // An unrecorded edit breaks the chain. Avoid copying a document larger than the budget.
+            history_.clear();
+            historyPos_ = historyBytes_ = 0;
+        } else {
+            // Recycle a discarded buffer before allocating another document-sized snapshot.
+            Snapshot state;
+            while (history_.size() >= undoLimit || historyBytes_ > undoByteLimit - text_.size()) {
+                historyBytes_ -= history_.front().text.size();
+                state = std::move(history_.front());
+                history_.pop_front();
+                --historyPos_;
+            }
+            state.text = text_;
+            state.caret = caret_;
+            state.anchor = anchor_;
+            history_.push_back(std::move(state));
+            historyBytes_ += text_.size();
+            ++historyPos_;
+        }
+    }
+    TrimHistory();
     lastEdit_ = kind;
 }
 
@@ -357,29 +381,36 @@ void TextBox::InsertText(std::string_view s) {
     Changed();
 }
 
-void TextBox::Undo() {
-    if (undo_.empty() || composing_) return;
-    redo_.push_back({text_, caret_, anchor_});
-    Snapshot s = std::move(undo_.back());
-    undo_.pop_back();
-    text_ = std::move(s.text);
-    caret_ = s.caret;
-    anchor_ = s.anchor;
+void TextBox::TrimHistory() {
+    // Drop the farthest states first, preserving contiguous undo and redo sequences.
+    while (!history_.empty() && (!undoByteLimit || historyBytes_ > undoByteLimit || history_.size() > undoLimit)) {
+        if (historyPos_ > history_.size() - historyPos_) {
+            historyBytes_ -= history_.front().text.size();
+            history_.pop_front();
+            --historyPos_;
+        } else {
+            historyBytes_ -= history_.back().text.size();
+            history_.pop_back();
+        }
+    }
+}
+
+void TextBox::RestoreHistory(bool redo) {
+    TrimHistory();
+    if (composing_ || !(redo ? CanRedo() : CanUndo())) return;
+    Snapshot& state = history_[redo ? historyPos_++ : --historyPos_];
+    historyBytes_ -= state.text.size();
+    state.text.swap(text_);
+    historyBytes_ += state.text.size();
+    std::swap(state.caret, caret_);
+    std::swap(state.anchor, anchor_);
+    TrimHistory();
     lastEdit_ = EditKind::None;
     Changed();
 }
 
-void TextBox::Redo() {
-    if (redo_.empty() || composing_) return;
-    undo_.push_back({text_, caret_, anchor_});
-    Snapshot s = std::move(redo_.back());
-    redo_.pop_back();
-    text_ = std::move(s.text);
-    caret_ = s.caret;
-    anchor_ = s.anchor;
-    lastEdit_ = EditKind::None;
-    Changed();
-}
+void TextBox::Undo() { RestoreHistory(false); }
+void TextBox::Redo() { RestoreHistory(true); }
 
 void TextBox::Changed() {
     Relayout();

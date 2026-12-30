@@ -19,7 +19,7 @@ public:
     void* userData = nullptr;
 
     TreeNode* Add(std::string childText);
-    void Clear() { children_.clear(); }
+    void Clear();
     TreeNode* Parent() const { return parent_; }
     const std::vector<std::unique_ptr<TreeNode>>& Children() const { return children_; }
     bool HasChildren() const { return !children_.empty(); }
@@ -28,6 +28,7 @@ public:
 
 private:
     friend class TreeView;
+    TreeView* owner_ = nullptr;
     TreeNode* parent_ = nullptr;
     std::vector<std::unique_ptr<TreeNode>> children_;
     bool expanded_ = false;
@@ -65,6 +66,7 @@ public:
     TreeNode* RootNode() { return &root_; }  // invisible; its children are the top level
     TreeNode* AddNode(std::string text) { return root_.Add(std::move(text)); }
     void SetExpanded(TreeNode* node, bool expanded);
+    // Collapsing all moves a hidden selection to its top-level ancestor and notifies once.
     void ExpandAll(bool expanded = true);
     TreeNode* SelectedNode() const { return selectedNode_; }
     void SelectNode(TreeNode* node, bool notify = true);
@@ -72,7 +74,7 @@ public:
     int RowOf(const TreeNode* node);
     TreeNode* NodeAt(size_t row);
 
-    size_t RowCount() const override { return rows_.size(); }
+    size_t RowCount() const override { EnsureRows(); return rows_.size(); }
     float RowHeight() const override { return rowHeight; }
     void PaintRow(DrawList& dl, size_t row, const Rect& r, const RowState& state) override;
     std::string RowText(size_t row) const override;
@@ -83,13 +85,18 @@ public:
     AccessibleRole GetAccessibleRole() const override { return AccessibleRole::Tree; }
 
 private:
+    friend class TreeNode;
+    void StructureChanged();
+    void EnsureRows() const;
     void Flatten();
     void SyncFromList();
-    void FlattenNode(TreeNode* n);
+    void FlattenNode(const TreeNode* n) const;
     Rect ChevronRect(size_t row) const;
 
     TreeNode root_;
-    std::vector<TreeNode*> rows_;
+    mutable std::vector<TreeNode*> rows_;
+    mutable bool rowsDirty_ = true;
+    bool selectionDirty_ = false;
     TreeNode* selectedNode_ = nullptr;
 };
 

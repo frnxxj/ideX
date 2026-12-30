@@ -83,7 +83,7 @@ Rect VirtualList::RowRect(size_t row) const {
 Rect VirtualList::ThumbRect() const {
     Rect area = RowsArea();
     float content = float(RowCount()) * RowHeight();
-    if (content <= area.h + 0.5f || area.h <= 0.0f) return {};
+    if (content <= area.h + 0.5f || area.h <= kListMinThumb) return {};
     float thumbH = std::max(kListMinThumb, area.h * area.h / content);
     float p = MaxScroll() > 0.0f ? std::clamp(scroll_.Value() / MaxScroll(), 0.0f, 1.0f) : 0.0f;
     return {area.Right() - kListBarW - 1.0f, area.y + (area.h - thumbH) * p, kListBarW, thumbH};

@@ -1410,6 +1410,132 @@ TEST(VirtualList_LargeCountScrollKeys) {
     CHECK(list->ScrollOffset() > before);
 }
 
+TEST(TextBox_HistoryLimitsAndSelection) {
+    TextBox b;
+    for (int i = 0; i < 5; ++i) b.InsertText("a");
+    b.undoLimit = 2;
+    b.InsertText("b");
+    b.Undo();
+    b.Undo();
+    b.Undo();
+    CHECK(b.Text() == "aaaa" && !b.CanUndo());
+    b.Redo();
+    b.InsertText("x");
+    CHECK(!b.CanRedo() && b.Text() == "aaaaax");
+    b.undoLimit = 0;
+    b.Undo();
+    CHECK(!b.CanUndo() && !b.CanRedo());
+    b.undoLimit = 20;
+    b.undoByteLimit = 6;
+    b.SetText("abc");
+    b.InsertText("d");
+    b.InsertText("e");
+    b.Undo();
+    CHECK(b.Text() == "abcd" && !b.CanUndo());
+    b.Redo();
+    CHECK(b.Text() == "abcde");
+    b.SetText("abcdefg");
+    b.InsertText("h");
+    CHECK(!b.CanUndo());
+    b.SetText("\xC3\xA9");
+    b.SelectAll();
+    b.InsertText("x");
+    b.Undo();
+    CHECK(b.SelectedText() == "\xC3\xA9");
+    b.Redo();
+    CHECK(b.Text() == "x" && !b.HasSelection());
+}
+
+TEST(TextBox_UnwrappedWidths) {
+    Fixture f({150, 160});
+    auto* b = f.root->Add<TextBox>();
+    b->multiline = true;
+    b->wrap = false;
+    b->layout.width = 100;
+    f.Frame();
+    b->Focus();
+    b->SetText("\n\nabc" + std::string(80, ' '));
+    f.Settle();
+    CHECK(b->LineCount() == 3 && b->ScrollOffset().x > 0);
+    b->SetText("ok\n");
+    f.Settle();
+    CHECK(b->LineCount() == 2 && b->ScrollOffset().x < 0.1f);
+}
+
+TEST(TreeView_BulkSelectionAndCachedRows) {
+    Fixture f;
+    auto* t = f.root->Add<TreeView>();
+    TreeNode* p = t->AddNode("p");
+    TreeNode* q = p->Add("q");
+    TreeNode* leaf = q->Add("leaf");
+    t->SelectNode(leaf, false);
+    for (int i = 0; i < 500; ++i) CHECK(t->NodeAt(2) == leaf);
+    TreeNode* later = q->Add("later");
+    CHECK(t->RowCount() == 4 && t->NodeAt(3) == later);
+    int changes = 0;
+    t->onNodeSelect = [&](TreeNode* n) {
+        ++changes;
+        CHECK(n == p && t->Selected() == 0 && t->RowCount() == 1);
+    };
+    t->ExpandAll(false);
+    t->ExpandAll(false);
+    t->ExpandAll(true);
+    CHECK(t->SelectedNode() == p && changes == 1);
+    t->SelectNode(later, false);
+    q->Clear();
+    CHECK(t->NodeAt(2) == nullptr && t->SelectedNode() == nullptr);
+    t->ExpandAll(false);
+    CHECK(changes == 1 && t->Selected() == -1);
+}
+
+TEST(Table_NumericKeysAndCustomOrder) {
+    Table t;
+    t.AddColumn("number").Numeric();
+    t.rows = {{"nan"}, {"2"}, {"12px"}, {"-5"}, {"2.0 "}, {}, {"inf"}, {"0"}};
+    for (bool ascending : {true, false}) {
+        t.SortBy(0, ascending);
+        const size_t up[] = {3, 7, 1, 4, 0, 2, 5, 6};
+        const size_t down[] = {1, 4, 7, 3, 0, 2, 5, 6};
+        for (size_t i = 0; i < t.rows.size(); ++i) CHECK(t.DataRow(i) == (ascending ? up[i] : down[i]));
+    }
+    t.compare = [](size_t a, size_t b, int) { return a < b; };
+    t.SortBy(0, false);
+    CHECK(t.DataRow(0) == 7 && t.DataRow(7) == 0);
+}
+
+TEST(VirtualList_ShortThumbTrack) {
+    struct SmallTable : Table { using VirtualList::ThumbRect; };
+    Fixture f;
+    auto* t = f.root->Add<SmallTable>();
+    t->rows.resize(50);
+    for (float height : {0.0f, 18.0f, 24.0f, 25.0f}) {
+        t->layout.height = height + t->headerHeight + 4.0f;
+        t->Invalidate();
+        f.Frame();
+        CHECK_NEAR(t->RowsArea().h, height, 0.01f);
+        CHECK(t->ThumbRect().IsEmpty() == (height <= 24.0f));
+    }
+}
+
+TEST(Table_FirstSortPreservesSelection) {
+    Fixture f;
+    for (bool ascending : {false, true}) {
+        auto* t = f.root->Add<Table>();
+        t->AddColumn("Name");
+        t->rows = {{"b"}, {"a"}};
+        t->SetSelected(0, false);
+        t->SortBy(0, ascending);
+        CHECK(t->Selected() == (ascending ? 1 : 0));
+        CHECK(t->DataRow(size_t(t->Selected())) == 0);
+        f.Frame();
+        t->SortBy(0, !ascending);
+        CHECK(t->DataRow(size_t(t->Selected())) == 0);
+        t->rows.clear();
+        t->Refresh();
+        CHECK(t->Selected() == -1);
+    }
+}
+
 TEST(Table_SortResize) {
     Fixture f({500.0f, 400.0f});
     auto* t = f.root->Add<Table>();

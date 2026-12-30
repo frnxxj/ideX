@@ -142,7 +142,7 @@ struct Renderer::Impl {
     std::array<u64, kLutSize> rowHash{};
     std::array<u64, kLutSize> rowLastUsed{};  // frame number, 0 = free
     std::unordered_map<u64, int> hashToRow;
-    int dirtyRowMin = kLutSize, dirtyRowMax = -1;
+    std::array<bool, kLutSize> dirtyRows{};
     u64 frame = 0;
     u32 rowsThisFrame = 0;
     bool wantsRedraw = false;
@@ -222,7 +222,7 @@ struct Renderer::Impl {
                 if (use == 0) break;
             }
         }
-        if (best < 0) best = kLutSize - 1;  // more than 256 gradients in one frame: last row is shared
+        if (best < 0) return -1;  // never overwrite a row still referenced by this frame
         if (rowLastUsed[size_t(best)] != 0) {
             auto old = hashToRow.find(rowHash[size_t(best)]);
             if (old != hashToRow.end() && old->second == best) hashToRow.erase(old);
@@ -233,8 +233,8 @@ struct Renderer::Impl {
         rowLastUsed[size_t(best)] = frame;
         hashToRow[h] = best;
         RasterizeGradient(g, &lutPixels[size_t(best) * kLutSize]);
-        dirtyRowMin = std::min(dirtyRowMin, best);
-        dirtyRowMax = std::max(dirtyRowMax, best);
+        dirtyRows[size_t(best)] = true;
+        ++stats.lutRowsChanged;
         return best;
     }
 
@@ -266,13 +266,28 @@ struct Renderer::Impl {
     }
 
     void UploadLut() {
-        if (dirtyRowMax < dirtyRowMin) return;
-        if (lut) {
-            backend.UpdateTexture(lut.get(), 0, dirtyRowMin, kLutSize, dirtyRowMax - dirtyRowMin + 1,
-                                  &lutPixels[size_t(dirtyRowMin) * kLutSize], u32(kLutSize * 4));
+        if (!stats.lutRowsChanged) return;
+        // A row costs 1 KiB plus any backend conversion. Merge nearby changes and
+        // split across large gaps only, bounding the number of driver calls.
+        constexpr int maxGap = 31;
+        auto upload = [&](int first, int last) {
+            if (!lut) return;
+            backend.UpdateTexture(lut.get(), 0, first, kLutSize, last - first + 1,
+                                  &lutPixels[size_t(first) * kLutSize], u32(kLutSize * 4));
+            stats.lutRowsUploaded += u32(last - first + 1);
+            ++stats.lutUploadCalls;
+        };
+        int first = -1, last = -1;
+        for (int i = 0; i < kLutSize; ++i) {
+            if (!dirtyRows[size_t(i)]) continue;
+            dirtyRows[size_t(i)] = false;
+            if (first < 0 || i - last - 1 > maxGap) {
+                if (first >= 0) upload(first, last);
+                first = i;
+            }
+            last = i;
         }
-        dirtyRowMin = kLutSize;
-        dirtyRowMax = -1;
+        if (first >= 0) upload(first, last);
     }
 
     void AppendCmd(const DrawCmd& c) {
@@ -315,9 +330,21 @@ struct Renderer::Impl {
         for (GpuPrim g : dl.Prims()) {
             if (g.info[1] != u32(PaintType::Solid)) {
                 if (g.info[2] < gradients.size()) {
-                    int row = AcquireRow(gradients[g.info[2]]);
-                    g.info[2] = u32(row);
-                    g.paintY[3] = (float(row) + 0.5f) / float(kLutSize);
+                    const auto& gradient = gradients[g.info[2]];
+                    const int row = AcquireRow(gradient);
+                    if (row >= 0) {
+                        g.info[2] = u32(row);
+                        g.paintY[3] = (float(row) + 0.5f) / float(kLutSize);
+                    } else {
+                        ++stats.gradientFallbacks;
+                        g.info[1] = u32(PaintType::Solid);
+                        g.info[2] = 0;
+                        const Color& c = gradient.stops[0].color;
+                        g.color[0] *= c.r;
+                        g.color[1] *= c.g;
+                        g.color[2] *= c.b;
+                        g.color[3] *= c.a;
+                    }
                 } else {
                     g.info[1] = u32(PaintType::Solid);
                 }
@@ -368,6 +395,7 @@ void Renderer::Render(std::span<const DrawList* const> lists, int targetWidth, i
                       std::optional<Color> clear) {
     Impl& im = *impl_;
     ++im.frame;
+    im.stats = {};
     im.rowsThisFrame = 0;
     im.EnsureTextures();
 
@@ -432,7 +460,6 @@ void Renderer::Render(std::span<const DrawList* const> lists, int targetWidth, i
     frame.clearColor = clear.value_or(Colors::Transparent);
 
     Stats& st = im.stats;
-    st = {};
     st.vertices = frame.vertexCount;
     st.indices = frame.indexCount;
     st.prims = frame.primCount;

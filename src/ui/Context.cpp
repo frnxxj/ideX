@@ -158,14 +158,15 @@ DrawList& Context::ForegroundDrawList() { return foregroundList_; }
 // Redraw scheduling
 // ===========================================================================
 bool Context::NeedsRedraw() const {
-    if (dirty_ || frameRequested_ || animator_.HasActive()) return true;
+    if (dirty_ || frameRequested_ || animator_.HasActive() || layoutFallbackRevision_ != Font::FallbackRevision())
+        return true;
     if (ownsGlobalAnimator_ && Animator::Global().HasActive()) return true;
     if (wakeAt_ >= 0.0) return !platform_ || Time() >= wakeAt_;
     return false;
 }
 
 double Context::TimeUntilNextRedraw() const {
-    if (dirty_ || frameRequested_ || animator_.HasActive() || (ownsGlobalAnimator_ && Animator::Global().HasActive())) return 0.0;
+    if (NeedsRedraw()) return 0.0;
     if (wakeAt_ < 0.0) return std::numeric_limits<double>::infinity();
     return std::max(0.0, wakeAt_ - Time());
 }
@@ -961,6 +962,7 @@ void Context::UpdateRecursive(Widget* w, float dt) {
 }
 
 void Context::LayoutAll() {
+    layoutFallbackRevision_ = Font::FallbackRevision();
     BeginLayoutPass();
     Rect viewport{0.0f, 0.0f, viewport_.x, viewport_.y};
     root_->Measure(viewport_);

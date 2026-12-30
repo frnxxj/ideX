@@ -4,6 +4,7 @@
 #include "../../third_party/harfbuzz/src/hb.h"
 #include "../../third_party/harfbuzz/src/hb-ot.h"
 
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -122,11 +123,14 @@ void Font::SetDefault(FontPtr font) { DefaultFontStorage() = std::move(font); }
 
 const FontPtr& Font::Default() { return DefaultFontStorage(); }
 
+static std::atomic<u64> fallbackRevision{0};
+
+u64 Font::FallbackRevision() { return fallbackRevision.load(std::memory_order_relaxed); }
+
 void Font::AddFallback(FontPtr fallback) {
     if (!fallback || fallback.get() == this) return;
     impl_->fallbacks.push_back(std::move(fallback));
-    impl_->resolved.clear();
-    impl_->asciiResolved = {};
+    fallbackRevision.fetch_add(1, std::memory_order_relaxed);
 }
 
 const std::string& Font::FamilyName() const { return impl_->family; }
@@ -141,6 +145,11 @@ FontMetrics Font::GetMetrics(float size) const {
 
 Font::GlyphRef Font::FindGlyph(u32 codepoint) const {
     Impl& im = *impl_;
+    if (const u64 revision = FallbackRevision(); im.resolvedRevision != revision) {
+        im.resolved.clear();
+        im.asciiResolved = {};
+        im.resolvedRevision = revision;
+    }
     if (codepoint < 128 && im.asciiResolved[codepoint].font) return im.asciiResolved[codepoint];
     if (codepoint >= 128) {
         auto it = im.resolved.find(codepoint);
@@ -408,6 +417,7 @@ size_t Font::HitTest(std::string_view text, float size, float x, const TextSpaci
 // ===========================================================================
 void TextLayout::Set(const FontPtr& font, float size, std::string_view text, float maxWidth,
                      const TextSpacing& spacing) {
+    fallbackRevision_ = Font::FallbackRevision();
     font_ = font;
     size_ = size;
     maxWidth_ = maxWidth;
