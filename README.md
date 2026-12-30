@@ -28,14 +28,19 @@ module and where its reference header is) and the [changelog](CHANGELOG.md).
 - **SVG.** Load SVG files and draw them through DrawList with cached meshes, fit modes and tinting; `SvgIcon` widget for themed icons.
 - **Text.** HarfBuzz shaping (ligatures, GPOS kerning, marks, Arabic / Hebrew / Indic scripts), bidirectional text, COLR color emoji, FreeType rasterization into a shared glyph atlas with LRU eviction, subpixel positioning, word wrapping and ellipsis, Figma-style line height / letter spacing / paragraph spacing, fallback fonts, cached layouts (`TextLayout`).
 - **Animation.** Analytically solved springs (stable at any dt), easing and cubic-bezier curves, `Animated<T>`, `Tween`, `Keyframes`, `Timeline`.
-- **UI.** Widget tree, flex layout, themes, tooltips, popups, modal dialogs, focus with Tab and arrow-key (spatial) navigation, UI Automation for screen readers on Windows, group opacity (fading containers composite as one layer), drag and drop (between widgets, and files / text from Explorer and other apps), RTTI-free type queries (works with `/GR-`). Widgets: Panel, Label, Button, Checkbox, Toggle, RadioButton / RadioGroup, Slider, NumberBox (numeric input, drag value, spin box), ProgressBar, Spinner, TextBox (single / multi-line, undo / redo, password, IME composition), ScrollView, ComboBox, Tabs, Window, Dialog, MenuBar / Menu / context menus, ColorPicker (eyedropper, HEX / RGB / HSL / HSV / OKLCH, copy / paste menu), TreeView, Table (resizable, sortable columns), VirtualList (millions of rows), Splitter, Image, SvgIcon, Separator. Docking is not implemented yet.
+- **UI.** Widget tree, flex layout, themes, tooltips, popups, modal dialogs, focus with Tab and arrow-key (spatial) navigation, UI Automation for screen readers on Windows, group opacity (fading containers composite as one layer), drag and drop (between widgets, and files / text from Explorer and other apps), RTTI-free type queries (works with `/GR-`). Widgets: Panel, Label, Button, Checkbox, Toggle, RadioButton / RadioGroup, Slider, NumberBox (numeric input, drag value, spin box), ProgressBar, Spinner, TextBox (single / multi-line, undo / redo, password, IME composition), ScrollView, ComboBox, Tabs, Window, Dialog, MenuBar / Menu / context menus, ColorPicker (eyedropper, HEX / RGB / HSL / HSV / OKLCH, copy / paste menu), TreeView, Table (resizable, sortable columns), VirtualList (millions of rows), Splitter, Image, SvgIcon, Separator. DockSpace supports draggable tabs, nested splits and resizable dividers within a window.
 - **Direct3D 11 and Direct3D 12.** A standalone window with its own device, or embedding into someone else's `ID3D11Device` / `ID3D12Device` on top of their frame (overlay). In embedded D3D11 mode the pipeline state is saved and restored; the D3D12 backend records into the host's command list with frames in flight, upload rings and its own (or the host's) descriptor heap. Both run the same precompiled shaders and produce the same pixels.
 - **Low resource use.** Nothing is rendered while nothing changes. Animations run on vsync through a waitable swap chain.
 
 ## Adding ideX to your project
 
-Requirements: Windows 10/11, a C++20 compiler (MSVC 17.x / Visual Studio 2022). All third-party code
-(FreeType, HarfBuzz, earcut, nanosvg) is vendored in `third_party/`, so nothing is downloaded or installed.
+**C++20 or newer is required for consumers and library sources**, including drop-in builds.
+The public API uses concepts and `std::span`. Linking the CMake target `ideX` propagates
+`cxx_std_20`. For manual builds use `/std:c++20` (MSVC) or `-std=c++20` (Clang/GCC).
+Compiling the library separately does not enable C++17 clients to include these headers.
+
+The Windows examples use Windows 10/11 and MSVC 17.x (Visual Studio 2022). Default dependencies
+(FreeType, HarfBuzz, earcut, nanosvg) are vendored in `third_party/`, so nothing is downloaded or installed.
 
 ### Option 1: copy the sources (like Dear ImGui)
 
@@ -48,12 +53,13 @@ premake, Makefile, anything):
 | `src/ideX_freetype.c` | the FreeType subset ideX uses |
 | `src/ideX_harfbuzz.cpp` | HarfBuzz text shaping (single-file amalgamation) |
 | `src/ideX_win32.cpp` | Win32 platform layer + `ImplWin32_*` |
+| `src/ideX_glfw.cpp` | optional alternative platform adapter, requires linking GLFW 3.4+ |
 | `src/ideX_dx11.cpp` | Direct3D 11 renderer + `ImplDX11_*` |
 | `src/ideX_dx12.cpp` | Direct3D 12 renderer + `ImplDX12_*` (uses the shaders in `src/backends/dx11/shaders`) |
 | `src/ideX_app.cpp` | optional: `ideX::Application` (ready-made window + device) |
 
 Include directories: `ideX/include` and `ideX/third_party/freetype/include`. Language standard: C++20.
-No defines and no linker settings are needed: the system libraries are linked with `#pragma comment(lib, ...)`.
+For the default Windows build no defines or linker settings are needed: the system libraries are linked with `#pragma comment(lib, ...)`.
 The DX11 shaders are compiled ahead of time (the bytecode is committed in
 `src/backends/dx11/shaders/dx11_shaders_bytecode.inl`; the DX12 backend runs the same shader model 5.0
 bytecode), so no shader compiler or `d3dcompiler_47.dll` is needed. `examples/dropin_dx11` and
@@ -65,6 +71,12 @@ bytecode), so no shader compiler or `d3dcompiler_47.dll` is needed. `examples/dr
 add_subdirectory(ideX)
 target_link_libraries(your_app PRIVATE ideX)
 ```
+
+### Optional GLFW host
+
+Use `-DIDEX_PLATFORM_GLFW=ON` with an installed GLFW 3.4 CMake package or an existing
+`glfw` target. The [GLFW adapter](docs/API.md#platform-glfw) connects an existing window to
+`ui::Context`. The host supplies the graphics backend. The bundled renderers still require Windows.
 
 ### Building the examples and tests
 
@@ -467,7 +479,7 @@ include/ideX/
   anim/        Easing, Spring, Animated, Tween, Keyframes, Timeline
   ui/          Widget, Layout, Context, Theme, Style (BoxStyle), widgets/*
   backends/    dx11/  (Backend, SwapChain), dx12/ (Backend)
-  platform/    win32/ (window, input, DPI, fonts)
+  platform/    win32/ (window, input, DPI, fonts), glfw/ (optional host adapter)
   impl/        ImGui-style backends: ideX_impl_win32.h, ideX_impl_dx11.h, ideX_impl_dx12.h
   app/         Application: window + device + renderer + UI in one object
   Integration.h  CreateContext / NewFrame / Render / GetDrawData / GetIO

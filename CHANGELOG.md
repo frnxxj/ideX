@@ -7,6 +7,8 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 ## [Unreleased]
 
 ### Added
+- DockSpace with draggable tabs, nested splits, resizable dividers and a Controls demo (#14).
+- Optional GLFW 3.4 platform adapter for host-owned windows, with native and headless tests (#15).
 - Direct3D 12 backend (issue #15): `dx12::Backend` (`backends/dx12/DX12Backend.h`) with the same features
   and output as the DX11 one (SDF primitives, gradients, text, backdrop blur, layers with opacity / blur /
   17 blend modes, region-sized pooled layer targets, typeless / sRGB-view / typed `_SRGB` / MSAA host targets
@@ -61,6 +63,8 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 - GitHub Actions CI, `.gitattributes`, this changelog and the [API overview](docs/API.md).
 
 ### Changed
+- The CMake target propagates the existing C++20 requirement to consumers. Older language
+  modes now get an explicit diagnostic in the core headers (#5).
 - TextBox now shares its history limits across undo and redo, with a configurable 32 MiB default
   snapshot budget. Unwrapped multiline layout reuses measured widths (#49, #54, #55).
 - TreeView caches visible rows and moves hidden selection to the visible ancestor on bulk collapse

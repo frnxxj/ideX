@@ -35,6 +35,7 @@
 #include "ideX/ui/widgets/Checkbox.h"
 #include "ideX/ui/widgets/ComboBox.h"
 #include "ideX/ui/widgets/ControlState.h"
+#include "ideX/ui/widgets/DockSpace.h"
 #include "ideX/ui/widgets/Image.h"
 #include "ideX/ui/widgets/Label.h"
 #include "ideX/ui/widgets/Panel.h"
@@ -50,6 +51,10 @@
 
 #include "ideX/Integration.h"
 #include "ideX/ideX.h"
+
+#if defined(IDEX_PLATFORM_GLFW)
+#include "ideX/platform/glfw/GlfwPlatform.h"
+#endif
 
 #if defined(IDEX_PLATFORM_WIN32)
 #include "ideX/platform/win32/Win32Fonts.h"

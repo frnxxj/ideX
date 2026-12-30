@@ -131,6 +131,35 @@ Which entry point to use:
   - `LastStats()`: draw calls, blur passes, layers, layer texture memory, uploaded texture regions.
   - `BackendOptions::debugShaders` as for D3D11.
 
+## Platform (GLFW)
+
+[`platform/glfw/GlfwPlatform.h`](../include/ideX/platform/glfw/GlfwPlatform.h)
+
+Enable `IDEX_PLATFORM_GLFW` in CMake or compile `src/ideX_glfw.cpp` and link GLFW 3.4+.
+Create the binding on the GLFW main thread after installing your own callbacks. It chains
+existing handlers and leaves the window user pointer alone. Keep the callbacks installed
+until detaching. Use one binding per window and context.
+
+```cpp
+// window is a GLFWwindow* owned by the application.
+ideX::ui::Context ctx;
+auto platform = ideX::glfw::Platform::Attach(window, ctx);
+if (!platform) return;  // null window or duplicate binding
+while (!glfwWindowShouldClose(window)) {
+    glfwPollEvents();
+    ctx.Update(deltaSeconds());  // supplied by the host
+    const auto& list = ctx.Render();
+    drawAndPresent(list, ctx.PixelScale());  // supplied by the host
+}
+platform.reset();  // before destroying ctx or window, and before glfwTerminate()
+```
+
+The adapter supplies mouse, scroll, keyboard, committed Unicode input, file drops, focus loss,
+cursor shapes, clipboard and timing. It converts window coordinates and framebuffer dimensions
+to DIPs using the window content scale. Call `SyncViewport()` to refresh it manually.
+GLFW delivers file paths on release only. IME pre-edit and the Win32 eyedropper are unavailable
+through this adapter. Supply fonts and a renderer separately.
+
 ## Platform (Win32)
 
 [`platform/win32/Win32Platform.h`](../include/ideX/platform/win32/Win32Platform.h),
@@ -182,6 +211,28 @@ Which entry point to use:
   `Theme::dragThreshold`. `Context::IsDragging`, `CurrentDrag`, `DropTarget`, `BeginDrag`, `CancelDrag`;
   drags from other applications arrive through `Context::OnExternalDragEnter` / `Over` / `Leave` / `Drop`
   with `type` `"files"` or `"text"`.
+
+### Docking
+
+[`ui/widgets/DockSpace.h`](../include/ideX/ui/widgets/DockSpace.h)
+
+```cpp
+using namespace ideX::ui;
+auto* dock = root->Add<DockSpace>();
+dock->layout.height = Length::Fill();
+auto* editor = dock->AddPanel("Editor");
+editor->Add<TextBox>()->multiline = true;
+auto* files = dock->AddPanel("Files");
+files->Add<TreeView>();
+dock->Dock(files, editor, DockSpace::Side::Left, 0.3f);
+```
+
+`AddPanel` returns a column container in the first group. Use `Activate(panel)` to select
+a tab, `panel->Remove()` to close it and `TabRect(panel)` for its header in layout coordinates.
+Drag a tab to the center of another pane to group them, or to an edge to split the group.
+Drag the divider to resize, double-click it to reset the split, or press Escape to cancel
+a drag. Closing the last tab in a group collapses its split. Moving a tab keeps the same
+child widgets. Docking is local to one workspace, without separate native windows or saved layouts.
 
 ## Animation
 

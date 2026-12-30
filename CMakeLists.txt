@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(IDEX_BUILD_EXAMPLES "Build ideX examples" ON)
+option(IDEX_PLATFORM_GLFW "Build the optional GLFW 3.4 platform adapter" OFF)
 
 if(WIN32)
     option(IDEX_BACKEND_DX11 "Build the Direct3D 11 render backend" ON)
@@ -35,8 +36,18 @@ file(GLOB_RECURSE IDEX_CORE_SOURCES CONFIGURE_DEPENDS
 file(GLOB_RECURSE IDEX_HEADERS CONFIGURE_DEPENDS include/ideX/*.h)
 
 add_library(ideX STATIC ${IDEX_CORE_SOURCES} ${IDEX_HEADERS})
+target_compile_features(ideX PUBLIC cxx_std_20)
 target_include_directories(ideX PUBLIC include PRIVATE src)
 target_link_libraries(ideX PRIVATE ideX_freetype ideX_harfbuzz)
+
+if(IDEX_PLATFORM_GLFW)
+    if(NOT TARGET glfw)
+        find_package(glfw3 3.4 CONFIG REQUIRED)
+    endif()
+    target_sources(ideX PRIVATE src/platform/glfw/GlfwPlatform.cpp)
+    target_compile_definitions(ideX PUBLIC IDEX_PLATFORM_GLFW=1)
+    target_link_libraries(ideX PUBLIC glfw)
+endif()
 
 if(MSVC)
     target_compile_options(ideX PRIVATE /W4 /permissive- /utf-8 /wd4100 /wd4201)

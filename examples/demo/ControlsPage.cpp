@@ -240,6 +240,22 @@ void BuildControlsPage(Widget* page, Context& ctx) {
         table->onActivate = [say, table](int row) { say("Table: " + table->RowData(size_t(row))[0]); };
     }
 
+    {
+        Widget* card = Card(right, "Docking", "Drag a tab to an edge to split, or to the center to group. Escape cancels.");
+        auto* dock = card->Add<DockSpace>();
+        dock->layout.height = 230;
+        auto* editor = dock->AddPanel("Editor");
+        auto* text = editor->Add<TextBox>();
+        text->multiline = true;
+        text->layout.height = Length::Fill();
+        text->SetText("Edit this text and move the tab.\nThe contents stay with the panel.");
+        auto* tools = dock->AddPanel("Tools");
+        tools->Add<Checkbox>("Show guides");
+        tools->Add<Checkbox>("Snap to grid");
+        dock->Dock(tools, editor, DockSpace::Side::Right, 0.4f);
+        dock->AddPanel("Notes")->Add<Label>("Drop another tab here to group it.");
+    }
+
     // --- Virtual list -----------------------------------------------------------------------
     {
         Widget* card = Card(right, "Virtual list", "100 000 rows; only the visible ones are drawn. Arrows, PageUp / PageDown, Home / End.");

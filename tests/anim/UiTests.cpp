@@ -1517,6 +1517,87 @@ TEST(VirtualList_ShortThumbTrack) {
     }
 }
 
+TEST(DockSpace_UnattachedAndNested) {
+    DockSpace dock;
+    auto* a = dock.AddPanel("A");
+    auto* b = dock.AddPanel("B");
+    auto* c = dock.AddPanel("C");
+    CHECK(dock.Dock(b, a, DockSpace::Side::Left));
+    CHECK(dock.Dock(c, b, DockSpace::Side::Top));
+    dock.Arrange({0, 0, 500, 300});
+    CHECK(c->Bounds().Bottom() < b->Bounds().y && b->Bounds().Right() < a->Bounds().x);
+    CHECK(dock.Dock(c, a, DockSpace::Side::Center));
+    dock.Arrange({0, 0, 500, 300});
+    CHECK(!a->visible && b->visible && c->visible);
+    CHECK(dock.Activate(a));
+    CHECK(a->visible && !c->visible);
+    a->Remove();
+    CHECK(c->visible);
+    dock.Arrange({0, 0, 4, 3});
+    CHECK(b->Bounds().w >= 0 && c->Bounds().h >= 0);
+    dock.ClearChildren();
+    CHECK(dock.ChildCount() == 0);
+}
+
+TEST(DockSpace_PanelsAndDividers) {
+    Fixture f({600, 400});
+    auto* dock = f.root->Add<DockSpace>();
+    dock->layout.height = 360;
+    auto* a = dock->AddPanel("Editor");
+    auto* input = a->Add<TextBox>();
+    input->SetText("persistent");
+    auto* b = dock->AddPanel("Toolbox");
+    auto* c = dock->AddPanel("Notes");
+    f.Frame();
+    CHECK(a->visible && !b->visible && !c->visible);
+    CHECK(!dock->Dock(a, a, DockSpace::Side::Top));
+    CHECK(!dock->Dock(input, b, DockSpace::Side::Left));
+    f.Click(dock->TabRect(b).Center());
+    f.Frame();
+    CHECK(b->visible && !a->visible);
+    const Rect initial = dock->ContentRect();
+    const Vec2 right{initial.Right() - 10, initial.Center().y};
+    f.Down(dock->TabRect(b).Center());
+    f.Move(right);
+    f.Frame();
+    f.Key(Key::Escape);
+    f.Up(right);
+    f.Frame();
+    CHECK(!a->visible && b->visible);
+    f.Down(dock->TabRect(b).Center());
+    f.Move(right);
+    f.Up(right);
+    f.Frame();
+    CHECK(a->visible && b->visible && a->Bounds().Right() < b->Bounds().x);
+    const float oldWidth = a->Bounds().w;
+    Vec2 grip{a->Bounds().Right() + 3, initial.Center().y};
+    f.Down(grip);
+    f.Move(grip + Vec2{50, 0});
+    f.Up(grip + Vec2{50, 0});
+    f.Frame();
+    CHECK_NEAR(a->Bounds().w, oldWidth + 50, 0.1f);
+    CHECK(dock->Dock(c, b, DockSpace::Side::Bottom, 0.4f));
+    f.Frame();
+    CHECK(c->Bounds().y > b->Bounds().Bottom() && a->Bounds().h > b->Bounds().h);
+    f.Down(dock->TabRect(c).Center());
+    f.Move(a->Bounds().Center());
+    f.Up(a->Bounds().Center());
+    f.Frame();
+    CHECK(!a->visible && c->visible && b->visible);
+    CHECK_NEAR(c->Bounds().h, b->Bounds().h, 0.01f);
+    c->Remove();
+    f.Frame();
+    CHECK(a->visible && input->Text() == "persistent");
+    b->Remove();
+    f.Frame();
+    CHECK_NEAR(a->Bounds().w, initial.w, 0.01f);
+    dock->ClearChildren();
+    f.Frame();
+    auto* replacement = dock->AddPanel("New");
+    f.Frame();
+    CHECK(replacement->visible && !dock->TabRect(replacement).IsEmpty());
+}
+
 TEST(Table_FirstSortPreservesSelection) {
     Fixture f;
     for (bool ascending : {false, true}) {
