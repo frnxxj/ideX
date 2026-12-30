@@ -2,7 +2,9 @@
 
 #include "RenderBackend.h"
 
+#include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,10 +32,16 @@ struct ImageData {
     int height = 0;
     std::vector<u8> pixels;  // width * height * 4 bytes
 
-    bool Empty() const { return width <= 0 || height <= 0 || pixels.size() < size_t(width) * size_t(height) * 4u; }
+    bool Empty() const {
+        return width <= 0 || height <= 0 || size_t(width) > (std::numeric_limits<u32>::max)() / 4u ||
+               size_t(width) > pixels.size() / 4u / size_t(height);
+    }
 
-    // Copies `rgba` (straight alpha; rowPitch 0 = width * 4). Empty when the size is not positive.
+    // Copies `rgba` (straight alpha; rowPitch 0 = width * 4). Invalid dimensions or pitch return an
+    // empty image. The pointer must refer to at least (height - 1) * pitch + width * 4 readable bytes.
     static ImageData FromPixels(int width, int height, const void* rgba, u32 rowPitch = 0);
+    // Size-checked variant: also returns an empty image when the supplied buffer is too short.
+    static ImageData FromPixels(int width, int height, std::span<const u8> rgba, u32 rowPitch = 0);
     // Decodes an image file. UTF-8 path (any characters). On failure the result is empty and `error`
     // (when given) says why.
     static ImageData FromFile(std::string_view utf8Path, const ImageDecodeOptions& options = {},
@@ -64,6 +72,7 @@ class Texture final : public ITexture {
 public:
     static std::shared_ptr<Texture> FromImage(ImageData image);  // nullptr when the image is empty
     static std::shared_ptr<Texture> FromPixels(int width, int height, const void* rgba, u32 rowPitch = 0);
+    static std::shared_ptr<Texture> FromPixels(int width, int height, std::span<const u8> rgba, u32 rowPitch = 0);
     static std::shared_ptr<Texture> FromFile(std::string_view utf8Path, const ImageDecodeOptions& options = {},
                                              std::string* error = nullptr);
     static std::shared_ptr<Texture> FromMemory(const void* data, size_t size, const ImageDecodeOptions& options = {},

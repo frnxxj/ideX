@@ -7,6 +7,8 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 ## [Unreleased]
 
 ### Added
+- Retained UI visual regression with an original embedded test font: headless geometry and DX11 WARP
+  pixel comparison against an analytical reference.
 - DockSpace with draggable tabs, nested splits, resizable dividers and a Controls demo (#14).
 - Optional GLFW 3.4 platform adapter for host-owned windows, with native and headless tests (#15).
 - Direct3D 12 backend (issue #15): `dx12::Backend` (`backends/dx12/DX12Backend.h`) with the same features
@@ -63,6 +65,12 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
 - GitHub Actions CI, `.gitattributes`, this changelog and the [API overview](docs/API.md).
 
 ### Changed
+- Examples and tests default to enabled only for the top-level CMake project. Windows examples are
+  guarded by their required platform/backend options, and `IDEX_HAS_APPLICATION` reports whether
+  the standalone helper is built.
+- CI also tests the headless core on Linux and reports unavailable Windows Graphics Tools separately
+  from debug-layer rendering failures. Existing text smoke tools explicitly skip if their Windows
+  system font is unavailable.
 - The CMake target propagates the existing C++20 requirement to consumers. Older language
   modes now get an explicit diagnostic in the core headers (#5).
 - TextBox now shares its history limits across undo and redo, with a configurable 32 MiB default
@@ -88,6 +96,10 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
   encoded twice).
 
 ### Fixed
+- Validate RGBA8 dimensions, row stride and addressable byte counts before copying; add a
+  size-checked `FromPixels` span overload. Decode files through a checked native file handle,
+  without buffering the compressed image, and keep the EXIF orientation helper platform-independent.
+- Clear frame draw data when creating a new current context, so it cannot retain another context’s lists.
 - Preserve the selected table record on first sort and hide scroll thumbs without travel (#45, #57).
 - Deliver Timeline callbacks across skipped iterations and extend duration for moved labels (#46, #48).
 - Refresh cached glyphs and text layouts when fallback fonts change (#47).

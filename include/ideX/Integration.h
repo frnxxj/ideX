@@ -70,7 +70,7 @@ struct DrawData {
     int listCount = 0;
     Vec2 displaySize;        // DIPs
     float pixelScale = 1.0f;
-    bool valid = false;      // true between Render() and the next NewFrame()
+    bool valid = false;      // cleared by NewFrame() or a change of current context
 };
 
 // Creates a context and makes it current. Returns it (also available through GetContext()).
@@ -88,6 +88,7 @@ ui::Widget* GetRoot();
 void NewFrame();
 // Records the UI into the draw lists; GetDrawData() is valid afterwards.
 void Render();
+// Null until Render() for the current context, and after NewFrame() or a context switch.
 DrawData* GetDrawData();
 
 // Immediate-mode layers below / above the UI, cleared by NewFrame().

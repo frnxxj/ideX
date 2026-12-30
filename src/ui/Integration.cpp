@@ -35,7 +35,7 @@ ui::Context& Current() {
 ui::Context* CreateContext() {
     GlobalState& g = G();
     g.owned.push_back(std::make_unique<ui::Context>());
-    g.current = g.owned.back().get();
+    SetContext(g.owned.back().get());
     return g.current;
 }
 
@@ -43,10 +43,7 @@ void DestroyContext(ui::Context* ctx) {
     GlobalState& g = G();
     if (!ctx) ctx = g.current;
     if (!ctx) return;
-    if (g.current == ctx) {
-        g.current = nullptr;
-        g.drawData = {};
-    }
+    if (g.current == ctx) SetContext(nullptr);
     std::erase_if(g.owned, [ctx](const std::unique_ptr<ui::Context>& c) { return c.get() == ctx; });
 }
 

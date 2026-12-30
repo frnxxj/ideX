@@ -79,6 +79,40 @@ TEST(GlobalAnimatorOwnershipMovesToLiveContext) {
     tween.Stop();
 }
 
+// Frame data belongs to the current context. Creating a context also switches it.
+TEST(IntegrationDrawDataFollowsCurrentContext) {
+    auto* previous = GetContext();
+    const FrameIO previousIO = GetIO();
+    ui::Context* a = CreateContext();
+    GetIO().displaySize = {160, 90};
+    NewFrame();
+    Render();
+    CHECK(GetDrawData() && GetDrawData()->lists[0] == &a->BackgroundDrawList());
+
+    ui::Context* b = CreateContext();
+    CHECK(GetContext() == b);
+    CHECK(GetDrawData() == nullptr);  // no frame has been rendered for b
+    NewFrame();
+    Render();
+    CHECK(GetDrawData() && GetDrawData()->lists[0] == &b->BackgroundDrawList());
+    SetContext(b);  // re-selecting b is a no-op
+    DestroyContext(a);  // removing an unrelated context must not invalidate b
+    CHECK(GetContext() == b);
+    CHECK(GetDrawData() && GetDrawData()->lists[0] == &b->BackgroundDrawList());
+
+    SetContext(nullptr);
+    CHECK(GetDrawData() == nullptr);
+    SetContext(b);
+    CHECK(GetDrawData() == nullptr);  // old data does not become valid again
+    NewFrame();
+    Render();
+    DestroyContext();
+    CHECK(GetContext() == nullptr);
+    CHECK(GetDrawData() == nullptr);
+    SetContext(previous);
+    GetIO() = previousIO;
+}
+
 // Issue #16: glyphs dropped because the font atlas was full raise FrameIO::needsRedraw in Render().
 TEST(IntegrationNeedsRedrawAfterAtlasOverflow) {
     const FontPtr& font = TestFont();

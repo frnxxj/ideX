@@ -72,6 +72,12 @@ add_subdirectory(ideX)
 target_link_libraries(your_app PRIVATE ideX)
 ```
 
+Examples and tests are enabled by default only when building ideX as the top-level project.
+Use `IDEX_BUILD_EXAMPLES=ON` and/or `IDEX_BUILD_TESTS=ON` to opt in when embedding. Each native
+example requires its matching platform and renderer. CMake exposes `IDEX_HAS_APPLICATION` as
+`1` only when both the Win32 platform and DX11 backend are enabled; otherwise it is `0`.
+The standalone `Application` helper is not part of a DX12-only or headless build.
+
 ### Optional GLFW host
 
 Use `-DIDEX_PLATFORM_GLFW=ON` with an installed GLFW 3.4 CMake package or an existing
@@ -97,10 +103,21 @@ shader bytecode matches the `.hlsl` files, and (label `gpu`, on the WARP softwar
 `backend_test` matches the reference image `examples/backend_test/golden/backend_test_warp.png` (rendered
 through D3D11 and, with `--dx12`, through D3D12) and that `dropin_dx11` / `dropin_dx12` run. `ctest -LE gpu` skips the ones that open a window. After an intended visual change,
 regenerate the reference with `backend_test --warp --scale 1 --screenshot examples/backend_test/golden/backend_test_warp.png`.
+The [retained UI visual tests](tests/visual/README.md) additionally check widget/text geometry on any
+platform and final pixels against an analytic reference on DX11 WARP using a fixed embedded fixture font.
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all of this for x64 and x86,
 Debug and Release, compiles the drop-in files directly with `cl /W4 /WX` (x64 and x86), and runs `backend_test` under the
-D3D11 and D3D12 debug layers.
+D3D11 and D3D12 debug layers when Windows Graphics Tools is installed. It also builds and tests the
+platform-independent core on Linux and checks the `add_subdirectory` defaults.
+
+On Linux, build and test the core (no native GPU renderer is bundled):
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure -LE gpu
+```
 
 Examples after the build:
 
@@ -236,6 +253,12 @@ ideX::ImageData img = ideX::ImageData::FromMemory(bytes, size);   // decode only
 auto generated = ideX::Texture::FromPixels(w, h, rgba);            // your own pixels
 generated->SetImage(std::move(img));                                // replace; re-uploaded by every renderer
 ```
+
+Prefer the size-checked overload of `FromPixels` taking `std::span<const u8>` when the buffer
+size is known. Invalid dimensions, a row pitch smaller than the visible row, or an undersized
+span return an empty image / null texture. The raw pointer overload still requires a sufficiently
+large readable buffer. On Windows, `FromFile` opens the image once, checks its encoded size and
+decodes from the file handle instead of copying the entire compressed file into memory.
 
 Decoding uses the Windows Imaging Component: PNG, JPEG, GIF (first frame), BMP, TIFF, ICO, JPEG XR and DDS,
 plus WebP, HEIF and AVIF when their codecs are installed. Photos are turned upright by their EXIF orientation,

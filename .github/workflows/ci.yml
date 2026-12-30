@@ -1,8 +1,7 @@
 # Build and test on every push and pull request.
 #
-# Note: this repository is private. Private repositories get a limited number of free GitHub Actions
-# minutes per month, and Windows runners count double, so this workflow cancels superseded runs and
-# keeps the matrix small. Rendering tests use WARP (the D3D11 / D3D12 software rasterizer): no GPU needed.
+# Cancel superseded runs and keep the matrix small. Windows rendering tests use
+# WARP (the D3D11 / D3D12 software rasterizer), so no GPU is needed.
 name: CI
 
 on:
@@ -51,6 +50,38 @@ jobs:
           path: build/examples/backend_test/*.png
           if-no-files-found: ignore
 
+  # Exercise the default standalone build without a Windows SDK or a display.
+  # Keep examples at their default: forcing them OFF would hide broken platform guards.
+  linux-headless:
+    name: Linux core and headless tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: Run headless tests
+        run: ctest --test-dir build --output-on-failure --no-tests=error -LE gpu
+
+      - name: Check defaults when embedded with add_subdirectory
+        shell: bash
+        run: |
+          host="$RUNNER_TEMP/idex-consumer"
+          mkdir -p "$host"
+          cat > "$host/CMakeLists.txt" <<'CMAKE'
+          cmake_minimum_required(VERSION 3.24)
+          project(host LANGUAGES C CXX)
+          add_subdirectory("$ENV{GITHUB_WORKSPACE}" ideX-build)
+          if(NOT TARGET ideX OR IDEX_BUILD_EXAMPLES OR IDEX_BUILD_TESTS)
+            message(FATAL_ERROR "Embedding ideX must provide the library without enabling its examples/tests by default")
+          endif()
+          CMAKE
+          cmake -S "$host" -B "$host/build"
+
   # The drop-in build: the unity files compiled directly with cl, no CMake, no defines, no linker settings.
   dropin:
     name: Drop-in files with cl /W4 (${{ matrix.arch }})
@@ -94,28 +125,50 @@ jobs:
           path: out/*.png
           if-no-files-found: ignore
 
-  # The D3D11 / D3D12 debug layers are an optional Windows feature (not installed on runners by default).
-  # Installing them can take a few minutes and may be unavailable on some images, so this job does not block
-  # the others.
+  # Missing optional SDK layers are a visible skip, not a reason to ignore
+  # compilation errors or real debug-layer warnings when the layers are present.
   debug-layer:
     name: D3D11 / D3D12 debug layers (WARP)
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Graphics Tools (D3D11 / D3D12 SDK layers)
+      - name: Check or install Graphics Tools
+        id: graphics
         shell: pwsh
-        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
-
-      - name: Build
         run: |
-          cmake -S . -B build -A x64
-          cmake --build build --config Debug --target backend_test --parallel
+          $name = 'Tools.Graphics.DirectX~~~~0.0.1.0'
+          $cap = Get-WindowsCapability -Online -Name $name -ErrorAction Stop
+          if ($cap -and $cap.State -ne 'Installed') {
+            try {
+              Add-WindowsCapability -Online -Name $name -ErrorAction Stop | Out-Null
+            } catch {
+              Write-Warning $_.Exception.Message
+            }
+            $cap = Get-WindowsCapability -Online -Name $name -ErrorAction Stop
+          }
+          if ($cap -and $cap.State -eq 'Installed') {
+            'available=true' >> $env:GITHUB_OUTPUT
+          } else {
+            'available=false' >> $env:GITHUB_OUTPUT
+            $notice = 'D3D11/D3D12 debug-layer checks skipped: Windows Graphics Tools is not installed on this runner.'
+            Write-Output "::warning::$notice"
+            $notice >> $env:GITHUB_STEP_SUMMARY
+          }
 
-      - name: backend_test with the debug layer
+      - name: Configure backend test
+        if: steps.graphics.outputs.available == 'true'
+        run: cmake -S . -B build -A x64
+
+      - name: Build backend test
+        id: build
+        if: steps.graphics.outputs.available == 'true'
+        run: cmake --build build --config Debug --target backend_test --parallel
+
+      - name: backend_test with the D3D11 debug layer
+        if: steps.build.outcome == 'success'
         run: build\examples\backend_test\Debug\backend_test.exe --warp --scale 1 --device-loss --strict-debug-layer --screenshot build\debug_layer.png
 
-      - name: backend_test --dx12 with the D3D12 debug layer
-        if: always()
+      - name: backend_test with the D3D12 debug layer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: build\examples\backend_test\Debug\backend_test.exe --dx12 --warp --scale 1 --device-loss --strict-debug-layer --screenshot build\debug_layer_dx12.png

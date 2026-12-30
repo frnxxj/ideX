@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
     ideX::FontPtr font = ideX::Font::LoadFromFile("C:/Windows/Fonts/segoeui.ttf");
     if (!font) {
         std::printf("skipped: C:/Windows/Fonts/segoeui.ttf not available\n");
-        return 0;
+        return 77;  // CTest: missing system-font fixture, not a passing test.
     }
     ideX::Font::SetDefault(font);
 

@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(IDEX_BUILD_EXAMPLES "Build ideX examples" ON)
+option(IDEX_BUILD_EXAMPLES "Build ideX examples" ${PROJECT_IS_TOP_LEVEL})
 option(IDEX_PLATFORM_GLFW "Build the optional GLFW 3.4 platform adapter" OFF)
 
 if(WIN32)
@@ -96,13 +96,16 @@ endif()
 # ---------------------------------------------------------------------------
 if(IDEX_PLATFORM_WIN32 AND IDEX_BACKEND_DX11)
     target_sources(ideX PRIVATE src/app/Application_Win32_DX11.cpp)
+    target_compile_definitions(ideX PUBLIC IDEX_HAS_APPLICATION=1)
+else()
+    target_compile_definitions(ideX PUBLIC IDEX_HAS_APPLICATION=0)
 endif()
 
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${IDEX_CORE_SOURCES} ${IDEX_HEADERS})
 
 # Examples and tests. Tests that need a window and a D3D11 device (WARP) are labelled "gpu":
 # `ctest -LE gpu` runs only the headless ones.
-option(IDEX_BUILD_TESTS "Build ideX unit tests" ON)
+option(IDEX_BUILD_TESTS "Build ideX unit tests" ${PROJECT_IS_TOP_LEVEL})
 if(IDEX_BUILD_TESTS)
     enable_testing()
 endif()

@@ -3,13 +3,15 @@
 
 #include "ideX/render/Texture.h"
 
+#include <array>
 #include <filesystem>
 #include <fstream>
+#include <span>
 
 using namespace ideX;
 
 namespace ideX {
-void ApplyImageOrientation(ImageData& image, int orientation);  // ImageCodec.cpp
+void ApplyImageOrientation(ImageData& image, int orientation);  // CPU pixel transform used by ImageCodec.cpp
 }
 
 namespace {
@@ -56,6 +58,37 @@ bool PixelIs(const ImageData& img, int x, int y, u8 r, u8 g, u8 b, u8 a = 255) {
 }
 
 } // namespace
+
+TEST(ImageFromPixelsCopiesOnlyVisibleBytes) {
+    const std::array<u8, 24> padded = {
+        1, 2, 3, 4, 5, 6, 7, 8, 0xee, 0xee, 0xee, 0xee,
+        9, 10, 11, 12, 13, 14, 15, 16, 0xee, 0xee, 0xee, 0xee
+    };
+    const std::vector<u8> expected = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    const auto paddedImage = ImageData::FromPixels(2, 2, padded.data(), 12);
+    CHECK(paddedImage.width == 2 && paddedImage.height == 2);
+    CHECK(paddedImage.pixels == expected);
+    CHECK(ImageData::FromPixels(2, 2, expected.data()).pixels == expected);
+
+    // Input storage is large enough; a nonzero stride shorter than a row is nevertheless invalid.
+    CHECK(ImageData::FromPixels(2, 2, padded.data(), 7).Empty());
+
+    // Only the final visible byte is needed, not the trailing padding of the final row.
+    const std::span<const u8> source(padded);
+    CHECK(ImageData::FromPixels(2, 2, source.first(20), 12).pixels == expected);
+    CHECK(ImageData::FromPixels(2, 2, source.first(19), 12).Empty());
+    CHECK(Texture::FromPixels(2, 2, source.first(19), 12) == nullptr);
+}
+
+TEST(ImageEmptyRejectsUnrepresentableStorage) {
+    ImageData image;
+    image.width = 65536;
+    image.height = 16384;  // 4 GiB RGBA8: the byte count wraps to zero on 32-bit
+    image.pixels = {0};
+    CHECK(image.Empty());
+    CHECK(Texture::FromImage(image) == nullptr);
+    CHECK(ImageData::FromPixels(image.width, image.height, std::span<const u8>(image.pixels)).Empty());
+}
 
 #if defined(_WIN32)
 
@@ -111,6 +144,13 @@ TEST(ImageLoadsFromUnicodePath) {
     REQUIRE(tex != nullptr);
     CHECK(tex->Width() == 3 && tex->Height() == 1);
     CHECK(PixelIs(tex->Image(), 2, 0, 0, 255, 0));
+
+    // The WIC file stream must release the file after the decode; an empty file is rejected.
+    std::filesystem::resize_file(file, 0);
+    std::string error;
+    auto empty = ImageData::FromFile(std::string_view(reinterpret_cast<const char*>(u8.data()), u8.size()), {}, &error);
+    CHECK(empty.Empty());
+    CHECK(!error.empty());
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 }

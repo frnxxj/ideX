@@ -26,8 +26,9 @@
 // ImGui-style frame API (CreateContext / NewFrame / Render / GetDrawData).
 #include "ideX/Integration.h"
 
-// The application helper (window + device + renderer) exists once the platform and
-// backend tracks are present.
-#if __has_include("ideX/app/Application.h")
+// Application requires Win32 and D3D11. CMake exports IDEX_HAS_APPLICATION as 0 or 1.
+// With the raw drop-in build, no definition is required on Windows; users who call
+// Application must also compile ideX_app.cpp, ideX_win32.cpp and ideX_dx11.cpp.
+#if defined(_WIN32) && (!defined(IDEX_HAS_APPLICATION) || IDEX_HAS_APPLICATION) && __has_include("ideX/app/Application.h")
 #include "ideX/app/Application.h"
 #endif

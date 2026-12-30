@@ -1,6 +1,6 @@
 # Built from the drop-in sources only (no ideX library target, no extra defines), to prove that adding
 # these files to any project is enough.
-if(NOT WIN32)
+if(NOT IDEX_PLATFORM_WIN32 OR NOT IDEX_BACKEND_DX11)
     return()
 endif()
 

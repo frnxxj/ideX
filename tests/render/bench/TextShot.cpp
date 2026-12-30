@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
     FontPtr ui = Font::LoadFromFile("C:/Windows/Fonts/segoeui.ttf");
     if (!ui) {
         std::printf("skipped: C:/Windows/Fonts/segoeui.ttf not available\n");
-        return 0;
+        return 77;  // CTest: missing system-font fixture, not a passing test.
     }
     if (FontPtr emoji = Font::LoadFromFile("C:/Windows/Fonts/seguiemj.ttf")) ui->AddFallback(emoji);
     for (const char* indic : {"C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/Nirmala.ttf"})

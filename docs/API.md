@@ -61,6 +61,9 @@ Which entry point to use:
   `FromMemory(bytes, size, ...)`, `FromPixels(w, h, rgba, pitch)`. Decoding uses WIC on Windows: PNG, JPEG,
   GIF (first frame), BMP, TIFF, ICO, JPEG XR, DDS, plus WebP / HEIF / AVIF when the codecs are installed.
   `ImageDecodeOptions`: `maxSize` (downscale the longest side), `applyOrientation` (EXIF rotation).
+  `FromPixels(w, h, std::span<const u8> rgba, pitch)` checks the supplied byte count, including
+  row padding (the final row needs only its visible pixels). The raw pointer overload requires
+  a readable buffer of that size. File decoding reads from a Windows file handle after checking size.
 - `Texture`: a backend-independent texture (`FromFile`, `FromMemory`, `FromPixels`, `FromImage`,
   `SetImage`). Draw it like any `ITexture` (`DrawList::Image`, `ui::Image`); each `Renderer` uploads its own
   GPU copy on first use and frees it with the Texture, so it works in every integration mode, in several
@@ -256,6 +259,8 @@ timeline and moving it earlier preserves the existing duration.
 - Frame API around a global context: `CreateContext`, `DestroyContext`, `GetRoot`, `NewFrame`, `Render`,
   `GetDrawData`, `GetIO` (`FrameIO`: `deltaTime`, `displaySize`, `pixelScale`, `wantCaptureMouse`,
   `wantCaptureKeyboard`, `needsRedraw`), `GetBackgroundDrawList` / `GetForegroundDrawList`.
+  `GetDrawData()` is null until `Render()` for the current context, and is invalidated by
+  `NewFrame()` or a context switch.
 - Win32: `ImplWin32_EnableDpiAwareness`, `ImplWin32_Init(hwnd)`, `ImplWin32_NewFrame`,
   `ImplWin32_WndProcHandler`, `ImplWin32_Shutdown`. `ImplWin32Options::acceptDrops` registers the window
   for drops from other applications.
@@ -277,5 +282,6 @@ timeline and moving it earlier preserves the existing duration.
 - `Application(AppDesc)`: window + D3D11 device + swap chain + Renderer + ui::Context in one object.
   `Root()`, `Context()`, `onUpdate(dt)`, `onDraw(background, foreground)`, `Run()`, `Quit()`,
   `RequestRedraw()`. Renders on demand (an idle app uses no CPU or GPU) and recreates the device after a
-  device loss (`SimulateDeviceLoss()` tests that path).
+  device loss (`SimulateDeviceLoss()` tests that path). CMake builds this helper only when Win32
+  and DX11 are enabled (`IDEX_HAS_APPLICATION=1`).
 - Complete example: [`examples/demo/main.cpp`](../examples/demo/main.cpp).

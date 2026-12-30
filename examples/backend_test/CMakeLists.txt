@@ -1,5 +1,10 @@
 # Backend test scene: drives dx11::Backend (and with --dx12 dx12::Backend) with a hand-built RenderFrame
 # (no DrawList / Renderer needed).
+# The scene uses Win32 and DX11 even when testing the DX12 backend.
+if(NOT IDEX_PLATFORM_WIN32 OR NOT IDEX_BACKEND_DX11)
+    return()
+endif()
+
 add_executable(backend_test main.cpp)
 target_link_libraries(backend_test PRIVATE ideX windowscodecs)
 if(MSVC)

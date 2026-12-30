@@ -1,0 +1,10 @@
+add_executable(ideX_ui_visual UiVisual.cpp)
+target_link_libraries(ideX_ui_visual PRIVATE ideX)
+add_test(NAME ideX_ui_visual_headless COMMAND ideX_ui_visual)
+
+if(WIN32 AND IDEX_BACKEND_DX11)
+    target_sources(ideX_ui_visual PRIVATE WarpPixels.cpp)
+    target_compile_definitions(ideX_ui_visual PRIVATE IDEX_VISUAL_WARP=1)
+    add_test(NAME ideX_ui_visual_warp COMMAND ideX_ui_visual --warp)
+    set_tests_properties(ideX_ui_visual_warp PROPERTIES LABELS gpu TIMEOUT 60)
+endif()
