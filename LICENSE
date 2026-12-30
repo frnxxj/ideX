@@ -1,0 +1,54 @@
+ideX Noncommercial License 1.0
+
+Copyright (c) 2026 frnxxj and the ideX contributors
+
+1. Scope
+
+This license covers the original ideX source code, examples, documentation
+and other original project files (the "Software"). Third-party materials,
+including the libraries in third_party/, remain subject to their own
+licenses. See third_party/README.md for details.
+
+2. Permission
+
+Each copyright holder grants you a worldwide, royalty-free, nonexclusive
+license to use, copy, modify, compile and distribute the Software, in whole
+or in part, in source or binary form, solely for noncommercial purposes.
+You may incorporate the Software into other projects for those purposes.
+These conditions also apply to modified versions of the Software.
+
+3. Noncommercial purposes only
+
+A noncommercial purpose is one that is neither intended to generate
+revenue or compensation nor directed toward obtaining a commercial
+advantage for you or anyone else. This test applies regardless of the
+type of person or organization using the Software.
+
+Personal study, hobby projects, teaching and research are permitted when
+they meet this definition.
+
+Commercial use is prohibited under this license. Examples include selling
+the Software, incorporating it into paid or ad-supported products or
+services, using it for paid client work, and building internal tools that
+support commercial operations. Offering a product for free does not make
+its use noncommercial if it promotes or supports a commercial activity.
+
+4. Redistribution
+
+Include this license and the applicable copyright notices with every
+distribution of the Software or a modified version. For binaries, you may
+include them in the accompanying documentation or legal notices. You may
+not grant recipients commercial rights to the Software under this license.
+
+5. Other rights
+
+All rights not expressly granted are reserved. Nothing in this license
+limits rights you have under applicable law without this license.
+
+6. Disclaimer
+
+To the fullest extent permitted by law, the Software is provided as is,
+without warranties of any kind, including warranties of merchantability,
+fitness for a particular purpose and noninfringement. The copyright holders
+and contributors are not liable for claims or damages arising from the
+Software or its use.
