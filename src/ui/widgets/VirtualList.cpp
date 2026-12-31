@@ -25,7 +25,7 @@ void VirtualList::SetSelected(int index, bool notify) {
     selected_ = index;
     if (index >= 0) {
         const Theme& t = GetTheme();
-        float y = float(index) * RowHeight();
+        double y = double(index) * RowHeight();
         if (highlightA_.Value() < 0.01f) highlightY_.Snap(y);
         else highlightY_.Set(y, t.springFast);
         ScrollToRow(size_t(index));
@@ -40,10 +40,10 @@ Rect VirtualList::RowsArea() const {
     return {c.x, c.y + h, c.w, std::max(0.0f, c.h - h)};
 }
 
-float VirtualList::MaxScroll() const { return std::max(0.0f, float(RowCount()) * RowHeight() - RowsArea().h); }
+double VirtualList::MaxScroll() const { return std::max(0.0, double(RowCount()) * RowHeight() - RowsArea().h); }
 
 void VirtualList::ClampScroll() {
-    float t = std::clamp(scroll_.Target(), 0.0f, MaxScroll());
+    double t = std::clamp(scroll_.Target(), 0.0, MaxScroll());
     if (t != scroll_.Target()) scroll_.Set(t, GetTheme().spring);
 }
 
@@ -55,11 +55,11 @@ void VirtualList::ScrollToRow(size_t row, bool animate) {
     }
     pendingScrollRow_ = -1;
     float rh = RowHeight();
-    float y = float(row) * rh;
-    float target = scroll_.Target();
+    double y = double(row) * rh;
+    double target = scroll_.Target();
     if (y < target) target = y;
     else if (y + rh > target + area.h) target = y + rh - area.h;
-    target = std::clamp(target, 0.0f, MaxScroll());
+    target = std::clamp(target, 0.0, MaxScroll());
     if (animate) scroll_.Set(target, Spring::FromResponse(0.28f, 1.0f));
     else scroll_.Snap(target);
     Invalidate();
@@ -77,7 +77,7 @@ int VirtualList::RowAt(Vec2 p) const {
 Rect VirtualList::RowRect(size_t row) const {
     Rect area = RowsArea();
     float rh = RowHeight();
-    return {area.x, area.y + float(row) * rh - scroll_.Value(), area.w, rh};
+    return {area.x, float(area.y + double(row) * rh - scroll_.Value()), area.w, rh};
 }
 
 Rect VirtualList::ThumbRect() const {
@@ -85,7 +85,7 @@ Rect VirtualList::ThumbRect() const {
     float content = float(RowCount()) * RowHeight();
     if (content <= area.h + 0.5f || area.h <= kListMinThumb) return {};
     float thumbH = std::max(kListMinThumb, area.h * area.h / content);
-    float p = MaxScroll() > 0.0f ? std::clamp(scroll_.Value() / MaxScroll(), 0.0f, 1.0f) : 0.0f;
+    float p = MaxScroll() > 0.0f ? float(std::clamp(scroll_.Value() / MaxScroll(), 0.0, 1.0)) : 0.0f;
     return {area.Right() - kListBarW - 1.0f, area.y + (area.h - thumbH) * p, kListBarW, thumbH};
 }
 
@@ -94,8 +94,8 @@ void VirtualList::OnUpdate(float) {
     state_.Update(*this);
     if (selected_ >= int(RowCount())) selected_ = RowCount() ? int(RowCount()) - 1 : -1;
     highlightA_.Set(selected_ >= 0 ? 1.0f : 0.0f, Transition(t.durationFast, Easing::OutCubic()));
-    if (selected_ >= 0 && !highlightY_.IsAnimating() && highlightY_.Value() != float(selected_) * RowHeight())
-        highlightY_.Snap(float(selected_) * RowHeight());  // row height changed
+    if (selected_ >= 0 && !highlightY_.IsAnimating() && highlightY_.Value() != double(selected_) * RowHeight())
+        highlightY_.Snap(double(selected_) * RowHeight());  // row height changed
     bool active = IsHovered() || draggingThumb_ || scroll_.IsAnimating();
     if (active) barAlpha_.Set(1.0f, Transition(0.15f, Easing::OutCubic()));
     else barAlpha_.Set(0.0f, Transition(0.35f, Easing::InOutSine()).Delay(0.8f));
@@ -140,16 +140,16 @@ void VirtualList::OnPaint(DrawList& dl) {
     float rh = RowHeight();
     size_t n = RowCount();
     dl.PushClipRect(area);
-    float scroll = scroll_.Value();
-    size_t first = rh > 0.0f ? size_t(std::max(0.0f, std::floor(scroll / rh))) : 0;
-    size_t last = rh > 0.0f ? std::min(n, size_t(std::max(0.0f, std::ceil((scroll + area.h) / rh))) + 1) : 0;
+    double scroll = scroll_.Value();
+    size_t first = rh > 0.0f ? size_t(std::max(0.0, std::floor(scroll / rh))) : 0;
+    size_t last = rh > 0.0f ? std::min(n, size_t(std::max(0.0, std::ceil((scroll + area.h) / rh))) + 1) : 0;
     firstVisible_ = std::min(first, n);
     visibleCount_ = last > first ? last - first : 0;
 
     // Gliding selection pill (drawn under the rows).
     float ha = highlightA_.Value();
     if (ha > 0.01f && selected_ >= 0) {
-        Rect hr{area.x, area.y + highlightY_.Value() - scroll, area.w, rh};
+        Rect hr{area.x, float(area.y + highlightY_.Value() - scroll), area.w, rh};
         dl.FillRect(hr.Inset(EdgeInsets(1.0f, 1.0f)), t.accent.WithAlpha((IsFocused() ? 0.22f : 0.14f) * ha), CornerRadii(t.radius - 1.0f));
         if (IsFocused())
             dl.FillRect({hr.x + 2.0f, hr.Center().y - rh * 0.25f, 3.0f, rh * 0.5f}, t.accent.WithAlpha(ha), CornerRadii(1.5f));
@@ -201,7 +201,7 @@ bool VirtualList::OnMouseMove(const MouseEvent& e) {
         Rect area = RowsArea();
         float thumbH = ThumbRect().h;
         float travel = area.h - thumbH;
-        if (travel > 0.0f) scroll_.Snap(std::clamp(dragStartScroll_ + (e.pos.y - dragStartMouse_) / travel * MaxScroll(), 0.0f, MaxScroll()));
+        if (travel > 0.0f) scroll_.Snap(std::clamp(dragStartScroll_ + (e.pos.y - dragStartMouse_) / travel * MaxScroll(), 0.0, MaxScroll()));
         Invalidate();
         return true;
     }
@@ -229,7 +229,7 @@ void VirtualList::OnMouseLeave() {
 
 bool VirtualList::OnMouseWheel(const MouseEvent& e) {
     if (e.wheel.y == 0.0f || MaxScroll() <= 0.0f) return false;
-    float target = std::clamp(scroll_.Target() - e.wheel.y * RowHeight() * 3.0f, 0.0f, MaxScroll());
+    double target = std::clamp(scroll_.Target() - e.wheel.y * RowHeight() * 3.0f, 0.0, MaxScroll());
     if (target == scroll_.Target()) return false;
     scroll_.Set(target, Spring::FromResponse(0.30f, 1.0f));
     hoverRow_ = -1;

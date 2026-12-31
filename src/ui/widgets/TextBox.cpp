@@ -1,6 +1,7 @@
 #include "ideX/ui/widgets/TextBox.h"
 
 #include "../Internal.h"
+#include "../../core/Grapheme.h"
 #include "ideX/ui/Context.h"
 
 #include <algorithm>
@@ -98,7 +99,7 @@ Rect TextBox::TextArea() const { return ContentRect(); }
 // ===========================================================================
 // Layout: the "view" text is what is drawn (password mask, IME composition at the caret)
 // ===========================================================================
-size_t TextBox::ToView(size_t src) const {
+size_t TextBox::DisplayOffset(size_t src) const {
     src = std::min(src, text_.size());
     size_t v = src;
     if (password) {
@@ -106,15 +107,22 @@ size_t TextBox::ToView(size_t src) const {
         utf8::Append(mask, passwordChar);
         v = CountCodepoints(std::string_view(text_).substr(0, src)) * mask.size();
     }
-    if (composing_ && src > caret_) v += comp_.size();
     return v;
+}
+
+size_t TextBox::ToView(size_t src) const {
+    if (!composing_ || comp_.empty()) return DisplayOffset(src);
+    const size_t a = std::min(anchor_, caret_), b = std::max(anchor_, caret_);
+    if (src <= b) return DisplayOffset(std::min(src, a));
+    return DisplayOffset(src) - (DisplayOffset(b) - DisplayOffset(a)) + compViewBytes_;
 }
 
 size_t TextBox::FromView(size_t v) const {
     if (composing_ && !comp_.empty()) {
-        size_t c = ToView(caret_);  // composition start
-        if (v >= c + comp_.size()) v -= comp_.size();
-        else if (v > c) v = c;
+        const size_t a = std::min(anchor_, caret_), b = std::max(anchor_, caret_);
+        const size_t start = DisplayOffset(a);
+        if (v >= start + compViewBytes_) v = v - compViewBytes_ + DisplayOffset(b) - start;
+        else if (v > start) return a;
     }
     if (!password) return std::min(v, text_.size());
     std::string mask;
@@ -147,12 +155,25 @@ void TextBox::EnsureLayout() {
     } else {
         view_ = text_;
     }
+    // Preview the replacement only in the layout. Commit arrives via OnTextInput.
+    compViewBytes_ = compViewCaret_ = 0;
     if (composing_ && !comp_.empty()) {
-        bool wasComposing = composing_;
-        composing_ = false;  // ToView without the composition offset
-        size_t at = ToView(caret_);
-        composing_ = wasComposing;
-        view_.insert(at, comp_);
+        const size_t start = DisplayOffset(std::min(anchor_, caret_));
+        const size_t end = DisplayOffset(std::max(anchor_, caret_));
+        std::string preview;
+        if (password) {
+            std::string mask;
+            utf8::Append(mask, passwordChar);
+            for (size_t i = 0; i < comp_.size(); i = utf8::Next(comp_, i)) {
+                if (i < compCaret_) compViewCaret_ += mask.size();
+                preview += mask;
+            }
+        } else {
+            preview = comp_;
+            compViewCaret_ = compCaret_;
+        }
+        compViewBytes_ = preview.size();
+        view_.replace(start, end - start, preview);
     }
 
     contentW_ = 0.0f;
@@ -211,7 +232,7 @@ size_t TextBox::IndexAtPoint(Vec2 p) {
 
 Vec2 TextBox::CaretPos(size_t src) {
     EnsureLayout();
-    size_t v = ToView(src) + (composing_ ? compCaret_ : 0);
+    size_t v = ToView(src) + (composing_ ? compViewCaret_ : 0);
     return {XOfView(v), float(LineOfView(v)) * LineH()};
 }
 
@@ -249,16 +270,16 @@ size_t TextBox::MoveVertical(size_t src, int lines) {
 size_t TextBox::WordLeft(size_t from) const {
     if (password) return 0;  // no word structure to reveal
     size_t i = std::min(from, text_.size());
-    while (i > 0 && IsSeparator(text_[utf8::Prev(text_, i)])) i = utf8::Prev(text_, i);
-    while (i > 0 && !IsSeparator(text_[utf8::Prev(text_, i)])) i = utf8::Prev(text_, i);
+    while (i > 0 && IsSeparator(text_[grapheme::Prev(text_, i)])) i = grapheme::Prev(text_, i);
+    while (i > 0 && !IsSeparator(text_[grapheme::Prev(text_, i)])) i = grapheme::Prev(text_, i);
     return i;
 }
 
 size_t TextBox::WordRight(size_t from) const {
     if (password) return text_.size();
     size_t i = std::min(from, text_.size());
-    while (i < text_.size() && !IsSeparator(text_[i])) i = utf8::Next(text_, i);
-    while (i < text_.size() && IsSeparator(text_[i])) i = utf8::Next(text_, i);
+    while (i < text_.size() && !IsSeparator(text_[i])) i = grapheme::Next(text_, i);
+    while (i < text_.size() && IsSeparator(text_[i])) i = grapheme::Next(text_, i);
     return i;
 }
 
@@ -271,19 +292,20 @@ void TextBox::SetText(std::string text, bool notify) {
     history_.clear();
     historyPos_ = historyBytes_ = 0;
     lastEdit_ = EditKind::None;
-    if (text == text_) return;
-    text_ = std::move(text);
+    const bool changed = text != text_;
+    if (changed) text_ = std::move(text);
     caret_ = anchor_ = text_.size();
     Relayout();
     followCaret_ = true;
-    if (notify) Changed();
+    if (notify && changed) Changed();
     else Invalidate();
 }
 
 void TextBox::SetCaret(size_t pos, bool extend) {
+    if (composing_) Relayout();
     pos = std::min(pos, text_.size());
     while (pos > 0 && pos < text_.size() && (u8(text_[pos]) & 0xC0) == 0x80) --pos;  // code point boundary
-    caret_ = pos;
+    caret_ = grapheme::Floor(text_, pos);
     if (!extend) anchor_ = caret_;
     followCaret_ = true;
     RestartBlink();
@@ -297,6 +319,7 @@ void TextBox::MoveCaret(size_t pos, bool extend) {
 }
 
 void TextBox::SelectAll() {
+    if (composing_) Relayout();
     anchor_ = 0;
     caret_ = text_.size();
     lastEdit_ = EditKind::None;
@@ -320,7 +343,7 @@ void TextBox::Erase(size_t from, size_t to) {
     caret_ = anchor_ = from;
 }
 
-std::string TextBox::Clamped(std::string_view s) const {
+std::string TextBox::Clamped(std::string_view s, bool replaceAll) const {
     std::string out;
     out.reserve(s.size());
     for (char c : s) {
@@ -328,7 +351,7 @@ std::string TextBox::Clamped(std::string_view s) const {
         out += (c == '\n' && !multiline) ? ' ' : c;
     }
     if (maxLength > 0) {
-        size_t have = CountCodepoints(text_) - CountCodepoints(SelectedText());
+        size_t have = replaceAll ? 0 : CountCodepoints(text_) - CountCodepoints(SelectedText());
         size_t room = have < maxLength ? maxLength - have : 0;
         out.resize(TbAdvance(out, 0, room));
     }
@@ -413,6 +436,9 @@ void TextBox::Undo() { RestoreHistory(false); }
 void TextBox::Redo() { RestoreHistory(true); }
 
 void TextBox::Changed() {
+    // An edit can join two previously separate clusters.
+    if (!HasSelection() && !grapheme::Boundary(text_, caret_))
+        caret_ = anchor_ = grapheme::Next(text_, caret_);
     Relayout();
     followCaret_ = true;
     preferredX_ = -1.0f;
@@ -577,7 +603,7 @@ void TextBox::OnPaint(DrawList& dl) {
     }
     if (composing_ && !comp_.empty()) {
         size_t c = ToView(caret_);
-        spans(c, c + comp_.size(), [&](const Rect& rr) {
+        spans(c, c + compViewBytes_, [&](const Rect& rr) {
             dl.FillRect(rr, t.accent.WithAlpha(0.10f), CornerRadii(2.0f));
             dl.FillRect({rr.x, rr.Bottom() - 2.0f, rr.w, 1.5f}, t.text.WithAlpha(0.85f));
         });
@@ -609,21 +635,21 @@ void TextBox::OnPaint(DrawList& dl) {
 // ===========================================================================
 bool TextBox::OnMouseDown(const MouseEvent& e) {
     if (e.button != MouseButton::Left) return false;
-    size_t idx = IndexAtPoint(e.pos);
+    size_t idx = grapheme::Floor(text_, IndexAtPoint(e.pos));
     lastEdit_ = EditKind::None;
     preferredX_ = -1.0f;
     if (e.clickCount >= 3 || (e.clickCount == 2 && password)) {
         if (multiline && !password) {
-            anchor_ = LineStart(idx);
-            caret_ = LineEnd(idx);
+            anchor_ = grapheme::Floor(text_, LineStart(idx));
+            caret_ = grapheme::Floor(text_, LineEnd(idx));
         } else {
             SelectAll();
         }
         Invalidate();
     } else if (e.clickCount == 2) {
         size_t a = idx, b = idx;
-        while (a > 0 && !IsSeparator(text_[utf8::Prev(text_, a)])) a = utf8::Prev(text_, a);
-        while (b < text_.size() && !IsSeparator(text_[b])) b = utf8::Next(text_, b);
+        while (a > 0 && !IsSeparator(text_[grapheme::Prev(text_, a)])) a = grapheme::Prev(text_, a);
+        while (b < text_.size() && !IsSeparator(text_[b])) b = grapheme::Next(text_, b);
         anchor_ = a;
         caret_ = b;
         Invalidate();
@@ -669,11 +695,11 @@ bool TextBox::OnKeyDown(const KeyEvent& e) {
     switch (e.key) {
     case Key::Left:
         if (HasSelection() && !shift) MoveCaret(std::min(caret_, anchor_), false);
-        else MoveCaret(ctrl ? WordLeft(caret_) : utf8::Prev(text_, caret_), shift);
+        else MoveCaret(ctrl ? WordLeft(caret_) : grapheme::Prev(text_, caret_), shift);
         return true;
     case Key::Right:
         if (HasSelection() && !shift) MoveCaret(std::max(caret_, anchor_), false);
-        else MoveCaret(ctrl ? WordRight(caret_) : utf8::Next(text_, caret_), shift);
+        else MoveCaret(ctrl ? WordRight(caret_) : grapheme::Next(text_, caret_), shift);
         return true;
     case Key::Up:
     case Key::Down:
@@ -695,7 +721,7 @@ bool TextBox::OnKeyDown(const KeyEvent& e) {
             DeleteSelection();
         } else if (caret_ > 0) {
             BeginEdit(EditKind::Erase);
-            Erase(ctrl ? WordLeft(caret_) : utf8::Prev(text_, caret_), caret_);
+            Erase(ctrl ? WordLeft(caret_) : grapheme::Prev(text_, caret_), caret_);
         } else {
             return true;
         }
@@ -708,7 +734,7 @@ bool TextBox::OnKeyDown(const KeyEvent& e) {
             DeleteSelection();
         } else if (caret_ < text_.size()) {
             BeginEdit(EditKind::Other);
-            Erase(caret_, ctrl ? WordRight(caret_) : utf8::Next(text_, caret_));
+            Erase(caret_, ctrl ? WordRight(caret_) : grapheme::Next(text_, caret_));
         } else {
             return true;
         }
@@ -779,11 +805,6 @@ bool TextBox::OnComposition(const CompositionEvent& e) {
     if (readOnly) return true;
     switch (e.type) {
     case CompositionEvent::Type::Start:
-        if (HasSelection()) {
-            BeginEdit(EditKind::Other);
-            DeleteSelection();
-            Changed();
-        }
         composing_ = true;
         comp_.clear();
         compCaret_ = 0;

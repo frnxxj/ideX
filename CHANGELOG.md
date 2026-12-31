@@ -96,6 +96,14 @@ versions). Releases are tagged `vX.Y.Z` (the version is also in the root `CMakeL
   encoded twice).
 
 ### Fixed
+- TextBox preserves selections until IME commit, masks password previews, resets selection on
+  identical SetText calls and applies input limits to accessible replacements. Editing and
+  caret navigation respect Unicode 17 extended grapheme boundaries. Offsets remain UTF-8 bytes.
+- NumberBox accepts decimal points and commas independent of the process locale and reverts
+  blank, partial and non-finite input.
+- Slider includes the maximum when the range is not divisible by the step.
+- VirtualList keeps row painting and hit testing aligned in long lists. ScrollOffset() and
+  MaxScroll() now return double. Rebuild consumers to pick up the widget layout changes.
 - Validate RGBA8 dimensions, row stride and addressable byte counts before copying; add a
   size-checked `FromPixels` span overload. Decode files through a checked native file handle,
   without buffering the compressed image, and keep the EXIF orientation helper platform-independent.

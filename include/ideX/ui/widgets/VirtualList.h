@@ -42,8 +42,8 @@ public:
     int Selected() const { return selected_; }
     void SetSelected(int index, bool notify = true);
     void ScrollToRow(size_t row, bool animate = true);
-    float ScrollOffset() const { return scroll_.Value(); }
-    float MaxScroll() const;
+    double ScrollOffset() const { return scroll_.Value(); }
+    double MaxScroll() const;
     // Index range painted by the last frame: [first, first + count).
     size_t FirstVisibleRow() const { return firstVisible_; }
     size_t VisibleRowCount() const { return visibleCount_; }
@@ -89,14 +89,35 @@ protected:
     int hoverRow_ = -1;
 
 private:
-    Animated<float> scroll_{0.0f};
-    Animated<float> highlightY_{0.0f};  // selection pill position (content space)
+    // Keep absolute positions precise even when the list is millions of rows tall.
+    // Only the remaining distance to the destination goes through the float spring.
+    struct Position {
+        double target = 0;
+        Animated<float> offset{0.0f};
+        double Value() const { return target + offset.Value(); }
+        double Target() const { return target; }
+        bool IsAnimating() const { return offset.IsAnimating(); }
+        void Snap(double y) {
+            target = y;
+            offset.Snap(0.0f);
+        }
+        void Set(double y, const Transition& transition) {
+            if (target == y) return;
+            const float velocity = offset.Velocity();
+            offset.Snap(float(Value() - y));
+            target = y;
+            offset.Set(0.0f, transition);
+            if (velocity != 0.0f && offset.IsAnimating()) offset.AddVelocity(velocity);
+        }
+    };
+    Position scroll_;
+    Position highlightY_;
     Animated<float> highlightA_{0.0f};
     Animated<float> barAlpha_{0.0f};
     bool draggingThumb_ = false;
     bool headerDrag_ = false;
     float dragStartMouse_ = 0.0f;
-    float dragStartScroll_ = 0.0f;
+    double dragStartScroll_ = 0.0f;
     size_t firstVisible_ = 0;
     size_t visibleCount_ = 0;
     long pendingScrollRow_ = -1;  // ScrollToRow before the first layout

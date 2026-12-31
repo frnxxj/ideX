@@ -23,7 +23,7 @@ float Slider::Normalized() const { return max != min ? Saturate((value_ - min) /
 void Slider::SetValue(float v, bool notify) {
     float lo = std::min(min, max), hi = std::max(min, max);
     v = std::clamp(v, lo, hi);
-    if (step > 0.0f) v = std::clamp(min + std::round((v - min) / step) * step, lo, hi);
+    if (step > 0.0f && v != max && v != min) v = std::clamp(min + std::round((v - min) / step) * step, lo, hi);
     if (v == value_) return;
     value_ = v;
     const Theme& t = GetTheme();
@@ -104,10 +104,14 @@ bool Slider::OnMouseUp(const MouseEvent& e) {
 
 bool Slider::OnKeyDown(const KeyEvent& e) {
     float range = max - min;
-    float s = step > 0.0f ? step : range * 0.01f;
+    float s = step > 0.0f ? std::copysign(step, range) : range * 0.01f;
+    // The final interval can be shorter than a full step.
+    float previous = value_ - s;
+    if (step > 0.0f && value_ == max)
+        previous = min + (std::ceil(std::fabs(range) / step) - 1.0f) * s;
     switch (e.key) {
     case Key::Left:
-    case Key::Down: SetValue(value_ - s); return true;
+    case Key::Down: SetValue(previous); return true;
     case Key::Right:
     case Key::Up: SetValue(value_ + s); return true;
     case Key::PageDown: SetValue(value_ - range * 0.1f); return true;

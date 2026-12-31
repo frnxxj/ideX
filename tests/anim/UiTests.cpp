@@ -1404,7 +1404,7 @@ TEST(VirtualList_LargeCountScrollKeys) {
     CHECK(list->Selected() == int(list->FirstVisibleRow() + 1));
     f.Click(r0.Center(), 2);
     CHECK(activated == list->Selected());
-    float before = list->ScrollOffset();
+    double before = list->ScrollOffset();
     f.ctx.OnMouseWheel({0.0f, -2.0f}, r0.Center());
     f.Settle(1.0f);
     CHECK(list->ScrollOffset() > before);
@@ -2169,6 +2169,86 @@ TEST(DragDrop_ExternalFiles) {
     f.ctx.OnExternalDragLeave();
     CHECK(!f.ctx.IsDragging());
     CHECK(f.ctx.OnExternalDragOver(f.B(), {}) == DropEffect::None);  // no drag: ignored
+}
+
+TEST(TextBox_CompositionCancelAndReplace) {
+    TextBox b("abcd");
+    b.SetCaret(1);
+    b.SetCaret(3, true);
+    int changes = 0;
+    b.onChange = [&](const std::string&) { ++changes; };
+    for (bool masked : {false, true}) {
+        b.password = masked;
+        b.OnComposition({CompositionEvent::Type::Start, "", 0});
+        b.OnComposition({CompositionEvent::Type::Update, "\xE3\x81\x8B", 3});
+        CHECK(b.LineCount() == 1 && b.Text() == "abcd");
+        b.OnComposition({CompositionEvent::Type::End, "", 0});
+        CHECK(b.SelectedText() == "bc" && changes == 0 && !b.CanUndo());
+    }
+    b.OnTextInput('x');
+    CHECK(b.Text() == "axd" && changes == 1);
+    b.Undo();
+    CHECK(b.Text() == "abcd");
+    b.SetText("abcd");
+    CHECK(!b.HasSelection() && b.Caret() == 4 && !b.CanUndo());
+    b.maxLength = 3;
+    CHECK(b.SetAccessibleValue("a\nbc"));
+    CHECK(b.Text() == "a b");
+}
+
+TEST(NumberBox_DecimalInput) {
+    NumberBox b(7, 0, 100, 0.1);
+    auto enter = [&](const char* s) {
+        b.Editor()->SetText(s);
+        b.Editor()->OnKeyDown({Key::Enter});
+        return b.Value();
+    };
+    CHECK(enter("   ") == 7);
+    CHECK(enter(" +1,5 ") == 1.5);
+    CHECK(enter("2.5") == 2.5);
+    CHECK(enter("3.4x") == 2.5);
+    CHECK(enter("inf") == 2.5);
+}
+
+TEST(Slider_PartialStep) {
+    Slider s(0, 10, 0);
+    s.step = 3;
+    s.OnKeyDown({Key::End});
+    CHECK(s.Value() == 10);
+    s.OnKeyDown({Key::Left});
+    CHECK(s.Value() == 9);
+    s.OnKeyDown({Key::Right});
+    CHECK(s.Value() == 10);
+}
+
+TEST(VirtualList_PreciseRowCenters) {
+    VirtualList list;
+    list.itemCount = 10000000;
+    list.Arrange({0, 0, 300, 300});
+    list.ScrollToRow(list.itemCount - 1, false);
+    CHECK(list.ScrollOffset() == list.MaxScroll());
+    for (size_t i = list.itemCount - 9; i < list.itemCount; ++i) {
+        auto center = list.RowRect(i).Center();
+        CHECK(list.RowsArea().Contains(center));
+        CHECK(list.RowAt(center) == int(i));
+    }
+}
+
+TEST(TextBox_GraphemeNavigation) {
+    for (auto cluster : {"e\xCC\x81", "\xF0\x9F\x87\xA9\xF0\x9F\x87\xAA",
+                         "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x92\xBB"}) {
+        TextBox box(std::string("a") + cluster + "b");
+        box.SetCaret(1);
+        box.OnKeyDown({Key::Right});
+        CHECK(box.Caret() == box.Text().size() - 1);
+        box.OnKeyDown({Key::Backspace});
+        CHECK(box.Text() == "ab");
+        box.Undo();
+        box.OnKeyDown({Key::Left});
+        CHECK(box.Caret() == 1);
+        box.OnKeyDown({Key::Delete});
+        CHECK(box.Text() == "ab");
+    }
 }
 
 int main() {

@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
+#include <charconv>
 
 namespace ideX::ui {
 namespace {
@@ -85,10 +85,18 @@ void NumberBox::Commit() {
     if (!suffix.empty() && s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0)
         s.erase(s.size() - suffix.size());
     std::replace(s.begin(), s.end(), ',', '.');
-    char* end = nullptr;
-    double v = std::strtod(s.c_str(), &end);
-    while (end && *end == ' ') ++end;
-    if (end != s.c_str() && end && *end == '\0') SetValue(v);
+    std::string_view input(s);
+    constexpr auto space = " \t\r\n\f\v";
+    const auto first = input.find_first_not_of(space);
+    if (first != std::string_view::npos) {
+        input = input.substr(first, input.find_last_not_of(space) - first + 1);
+        // from_chars is locale-independent and does not accept a leading plus.
+        if (input.front() == '+' && input.size() > 1 && input[1] != '-') input.remove_prefix(1);
+        double v = 0;
+        const char* end = input.data() + input.size();
+        auto result = std::from_chars(input.data(), end, v);
+        if (result.ec == std::errc{} && result.ptr == end && std::isfinite(v)) SetValue(v);
+    }
     SyncText();
 }
 

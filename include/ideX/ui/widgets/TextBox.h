@@ -94,7 +94,7 @@ public:
     }
     bool SetAccessibleValue(std::string_view value) override {
         if (readOnly) return false;
-        SetText(std::string(value));
+        SetText(Clamped(value, true));
         return true;
     }
     bool IsAccessibleValueReadOnly() const override { return readOnly; }
@@ -116,6 +116,7 @@ private:
     void EnsureLayout();
     void Relayout() { layoutDirty_ = true; }
     // Byte offsets: source text <-> view text (password mask, composition inserted at the caret).
+    size_t DisplayOffset(size_t src) const;
     size_t ToView(size_t src) const;
     size_t FromView(size_t view) const;
     size_t LineOfView(size_t v) const;
@@ -136,7 +137,7 @@ private:
     void RestoreHistory(bool redo);
     void Changed();
     void RestartBlink();
-    std::string Clamped(std::string_view s) const;  // filtered for single-line, cut to maxLength
+    std::string Clamped(std::string_view s, bool replaceAll = false) const;  // filtered for single-line, cut to maxLength
 
     struct Snapshot {
         std::string text;
@@ -182,6 +183,8 @@ private:
     // IME composition.
     bool composing_ = false;
     std::string comp_;
+    size_t compViewBytes_ = 0;
+    size_t compViewCaret_ = 0;
     size_t compCaret_ = 0;  // caret inside comp_
 };
 
