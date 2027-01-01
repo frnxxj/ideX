@@ -18,33 +18,38 @@ The [normal ideX build](../README.md#building-the-examples-and-tests) is unchang
 
 ```powershell
 cmake -S . -B build/figma -G "Visual Studio 17 2022" -A x64 "-DIDEX_FIGMA_INPUT=tools/figma/audio.json"
-cmake --build build/figma --config Release --target ideX_figma --parallel
+cmake --build build/figma --config Release --target ideX_figma ideX_figma_tests --parallel
 $preview = "build/figma/tools/figma/Release/ideX_figma.exe"
 & $preview --check
+& $preview --responsive
 & $preview --screenshot build/figma/render.png
 & $preview
 ```
 
 Moving the slider updates the percentage. Change the toggles, then activate Reset
-by mouse or keyboard. [preview.cpp](../tools/figma/preview.cpp) wires the example's
-IDs to callbacks only for this sample file. No system audio settings are changed.
+by mouse or keyboard. The sample only changes local preview values. Copying its
+JSON to a different directory preserves its scenario and callbacks.
 
-For your frame, replace the quoted CMake argument with
-`"-DIDEX_FIGMA_INPUT=out/frame.json"` and rebuild. Relative paths start at the
-ideX root. The generated header lives at `build/figma/tools/figma/Frame.h`.
-CMake tracks both input and generator changes. Clear the setting with
-`cmake -S . -B build/figma -UIDEX_FIGMA_INPUT` to disable the tool.
+For your own design set `"-DIDEX_FIGMA_INPUT=out/frame.json"` and optionally
+`"-DIDEX_FIGMA_MAP=out/library.json"`. Relative paths start at the ideX root.
+The generated files are `build/figma/tools/figma/Frame.h` and `Frame.report.json`.
+CMake tracks the frame, mapping and generator. Use `-UIDEX_FIGMA_MAP` or
+`-UIDEX_FIGMA_REFERENCE` to clear cached options and `-UIDEX_FIGMA_INPUT` to disable
+the preview. Keep source and output paths separate.
 
-For a headless build, use the same input without the VS generator and architecture
-flags. With single-config generators run `build/figma/tools/figma/ideX_figma --check`.
-Only Win32 + DX11 builds provide a window and PNG. Run the focused tests with
-`ctest --test-dir build/figma -C Release -R ideX_figma --output-on-failure`.
+Run `ctest --test-dir build/figma -C Release -R "^ideX_figma_" --no-tests=error --output-on-failure`
+to include generation, multiple screens, control states, resizing and on Windows
+PNG repeatability. For an independent design check add
+`"-DIDEX_FIGMA_REFERENCE=out/frame.png"` at configure time. Use a separate
+reference outside the build tree. Fixed artwork can fail the resize stress test.
+On other platforms omit VS and architecture arguments. Text checks require a
+loaded font. Window and screenshot commands require Win32 and DX11.
 
 ## Getting one frame
 
 - **MCP or REST.** Read the requested node and descendants. Keep the actual
   node, a `{ "document": node }` object, or a single-entry `nodes[id].document`
-  response. Extract the JSON from any tool message wrapper. Check that the subtree
+  response. Direct `get_nodes` results with `nodes[id]` are supported too. Extract the JSON from any tool message wrapper. Check that the subtree
   is complete before generating. Save a separate 1× reference image when possible.
   The converter runs locally and never reads credentials or follows URLs.
 - **Without MCP.** In Figma Desktop create a local development plugin for Figma
@@ -72,7 +77,9 @@ directly on each node in parent-local coordinates. Root coordinates default to z
 Use `children` in source order and `characters` for text. For compact MCP data,
 normalize measured fields to this shape. Do not invent missing children.
 
-Add the following optional fields next to `document` or `nodes`. Keys in
+Prefer a separate trusted library. It can contain `controlDefaults`, `controls`,
+`fonts`, `images` and `preview`. Mappings may also appear next to `document` or
+`nodes`. The frame overrides library fields for the same key. Keys in
 `controlDefaults` match `INSTANCE.componentId`. Keys in `controls` match individual
 node IDs and override defaults. This fragment illustrates the two maps.
 
@@ -104,7 +111,52 @@ controls. An unused individual mapping fails the import, which catches stale IDs
 | `TextBox` | optional `text` and `placeholder` |
 | `ComboBox` | string array `items` and zero-based `selected` |
 
-To generate just the C++ builder, run `node tools/figma/convert.mjs out/frame.json out/Frame.h`.
+### Reusable mappings and states
+
+Name a layer `ideX/Button: Save`, `ideX/Toggle/on: Sound`,
+`ideX/Checkbox/off: Alerts` or `ideX/TextBox: Search` for automatic mapping.
+A tag supplies defaults. An explicit mapping has precedence. For other instances
+and suspected interactions the report requests review. Set the actual application
+behavior in C++. A disabled control requires a JSON boolean.
+
+For a mapped instance, `State=Default`, `Hover`, `Pressed`, `Focus` and `Disabled`
+variants within a component set supply native box styles. Other axes such as
+`Size` stay fixed. The plugin exports sibling boxes in `componentVariants` when
+accessible. REST exports often lack definitions outside the requested frame.
+Supply a `states` object in a control rule for overrides. For example,
+`"states":{"default":"7:1","hover":{"cornerRadius":8,"fills":[{"type":"SOLID","color":{"r":0.1,"g":0.3,"b":0.5}}]}}`
+uses a source node by ID and an inline Figma box. Each entry is a complete box.
+The builder sets `onUpdate` for these styles. Preserve it when adding callbacks.
+Variant children, specialized controls' own tracks, marks, text and animations
+need separate review. Inspect [the test library](../tools/figma/tests/library.json).
+
+Map local resources only in a trusted sidecar. Paths resolve from its directory.
+Use `"fonts":{"Inter 600":"assets/Inter-SemiBold.ttf","Inter 400 italic":"assets/Inter-Italic.ttf"}`
+and `"images":{"imageRef-or-node-id":"assets/photo.png"}`. Assets must remain
+readable on the preview machine. Design JSON cannot specify local asset paths.
+A missing file aborts generation. Invalid font and image data fail the preview.
+
+### Actions and preview appearance
+
+The [audio example](../tools/figma/audio.json) demonstrates binding a slider
+with `readout` (label ID) and optional `suffix`. A button can `reset` a list of
+control IDs to their initial values. `preview.theme` accepts six-digit RGB values
+for `accent`, `background`, `track` and `text`, plus numeric `radius`.
+`preview.actions` is an ordered list of steps. For example, test a switch using
+`[{"op":"click","id":"2:4"},{"op":"expect","id":"2:4","value":false}]`.
+Other operations are `hover`, `press`, `release`, `focus`, `space` and `enter`.
+Expectations compare text, boolean state, slider value or a combo index.
+Use `--after-actions out/state.png` for the final state. A frame's `preview`
+object replaces the library scenario. Missing steps are reported as untested.
+
+### Native integration
+
+To generate just a builder and diagnostics without CMake, run
+
+```powershell
+node tools/figma/convert.mjs out/frame.json out/Frame.h --map out/library.json --report out/report.json
+```
+
 Include it from a C++20 target linked to `ideX`, with UTF-8 source encoding.
 Mount once below a dedicated parent. Keep callbacks in your host so regeneration
 preserves them. For the audio fixture a binding looks like this:
@@ -122,8 +174,10 @@ if (level && readout) {
 
 The frame owns both controls here. If the readout can be removed separately,
 resolve it again from a surviving owner or bind through the host's data model.
-The generated `figma_ui` namespace is for one frame per draft. Extract named
-builders before combining screens in an application.
+Use the `ideXFrames::Screen_…` namespace printed at the top of each header
+and in its report when combining screens. `figma_ui` aliases the first included
+header in each translation unit. Identical flat settings rows share parameterized
+builders. Nodes with matching box styles share a generated style function.
 
 ## Placement rules
 
@@ -181,22 +235,57 @@ row->contextMenu = menu;
 
 ## What to verify
 
-1. Read each `Review:` diagnostic. The generator supports solid and simple
-   linear fills, one solid stroke, corners, drop/inner shadows and background blur.
-   Check the four-fill, four-shadow and eight-stop capacities. Review blend modes,
-   masks, rotations, nested opacity, rich text, custom fonts, wrap layouts and grid
-   manually. Missing vector shapes keep empty geometry. Supply `SvgIcon` or custom
-   drawing and load raster fills through `Image`. Cache assets outside paint callbacks.
-2. Run `--check`. This uses the real context at the source frame size, measures
-   after `Update(0)` and compares each retained `Bounds()` with the source rectangle
-   to 0.5 DIP per coordinate. A mismatch prints the ID, expected and actual box and
-   exits with code 1. Fix parent width, padding, alignment and font metrics before
-   child offsets. On hosts without fonts, text Hug sizing needs a loaded face.
-3. Compare the PNGs at matching scale. Check edges, text, contrast, clipping,
-   gradients, icons and focus rings. Geometry can pass with missing art or incorrect
-   glyphs. The preview uses a dark backdrop and the window's DPI. Normalize scale
-   and backdrop before comparing. The tool does not calculate pixel similarity.
-4. Exercise pointer, Tab, Enter/Space, Escape, disabled and long-label states in
-   the integrated host. For responsive screens change the fixed reference root to
-   Fill where appropriate and test smaller and wider viewports. Run
-   `node --test tools/figma/convert.test.mjs` after generator changes.
+1. **Coverage.** Check the independent visible-node inventory in `Frame.report.json`.
+   Replaced descendants name their owning control. Review missing artwork,
+   unused component IDs and every diagnostic by layer ID. Unsupported geometry
+   retains a measurable placeholder. Empty output and missing artwork fail `--check`.
+   Generator `--strict` or `-DIDEX_FIGMA_STRICT=ON` stops generation on unresolved
+   issues except unused shared defaults. Preview `--strict` also rejects unused rules.
+2. **Geometry and typography.** `--check` measures each retained rectangle after
+   layout with a tolerance of 0.5 DIP per coordinate. Start fixes at the first
+   incorrect parent. It also checks loaded assets, label overflow, missing glyphs,
+   center hits and recorded actions. Review styled spans, substitution, case,
+   actual line breaks and baseline separately.
+3. **Artwork.** Simple solid SVG regions from `fillGeometry` and `strokeGeometry`
+   can be imported from REST with `geometry=paths`. Review complex outlines,
+   masks, rotations, blend modes, shadow and gradient limits, raster cropping,
+   nested clipping, rich text, grid and wrapping. Supply local images or a
+   native painter for unsupported shapes. Compare on matching backdrops.
+4. **Pixels.** Use DX11 WARP to capture offscreen at 1×. Run
+   `--screenshot out/actual.png` then `--compare out/frame.png out/actual.png`.
+   Both PNGs must match the frame's rounded 1× size. The comparison reports
+   the maximum absolute channel difference, first mismatch and pixel count.
+   Default limits are zero. With pre-agreed limits append `delta pixels`,
+   e.g. `2 10` allows at most ten pixels with any channel differing by more
+   than two. A mismatch returns 1, invalid inputs return 2. Comparing two local
+   renders proves repeatability only. The preview uses an opaque theme backdrop.
+5. **Interaction and resizing.** Check mouse, keyboard, disabled states, Tab order,
+   Escape and popup dismissal in the actual host. `--responsive` uses 80% and 125%
+   widths at 1×, 1.5× and 2×, stretches the root and appends long text to labels.
+   It flags collapsed children, parent overflow, text problems and blocked controls.
+   Record geometry, pixels, text, controls and resizing as separate results.
+   Run `node --test tools/figma/convert.test.mjs` after generator changes.
+
+## MCP integration test
+
+A separate optional Windows test uses the compiled local
+[figma-mcp-free server](https://github.com/superdoccimo/figma-mcp-free)
+and its installed MCP SDK. Use a trusted checkout and Node.js 22+.
+Pass the path to `packages/mcp-server/dist/index.js`. No SDK is needed
+for normal conversion. A live run uses `FIGMA_TOKEN` from the environment,
+`get_nodes` over stdio and Figma's [1× image endpoint](https://developers.figma.com/docs/rest-api/file-endpoints/).
+Keep the token outside the repository. Supply a file key and a colon-separated node ID.
+
+```powershell
+$server = "C:/tools/figma-mcp-free/packages/mcp-server/dist/index.js"
+node tools/figma/e2e.mjs --live $server FILE_KEY 123:456
+node tools/figma/e2e.mjs --replay $server out/rest-response.json out/frame.png
+```
+
+Both commands accept an optional final mapping file. Replay uses a saved
+single-node Figma REST response and a separate PNG. It replaces only the
+server process's REST fetch, uses a dummy token and rejects unrelated requests.
+The MCP server, conversion, CMake build, checks, WARP and strict PNG comparison
+all run. Each invocation writes to a new `build/figma-*` directory.
+Record the source mode explicitly. A replay cannot establish live access
+or verify Figma Desktop's download dialog.

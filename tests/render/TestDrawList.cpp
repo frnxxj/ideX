@@ -73,6 +73,17 @@ TEST(DrawListFillRectEncoding) {
     CHECK(dl.Prims()[0].radii[0] == 5.0f);
 }
 
+TEST(PerCornerClipEncoding) {
+    DrawList dl;
+    dl.Reset(2.0f);
+    dl.PushClipCorners({0, 0, 130, 36}, {18, 0, 0, 18});
+    dl.PushClipRect({0, 0, 130, 36});
+    dl.FillRect({0, 0, 130, 36}, Colors::Red);
+    REQUIRE(dl.Prims().size() == 1);
+    CHECK(dl.Prims()[0].clipParams[0] == 36);
+    CHECK(dl.Prims()[0].info[3] == 0xff0000ffu);
+}
+
 TEST(DrawListStateStacks) {
     DrawList dl;
     dl.Reset(2.0f);
@@ -385,4 +396,20 @@ TEST(DrawListTextLayoutMatchesImmediate) {
     b.Text(layout, Rect(0, 0, 90, 20), Colors::White, o);
     CHECK(a.Vertices().size() == b.Vertices().size());
     CHECK(a.Vertices().size() < 4 * 26);
+
+    // A tall box still respects maxLines. Compare with the same two lines
+    // constrained by the height of a box, including the forced ellipsis.
+    a.Reset();
+    b.Reset();
+    o.wrap = true;
+    layout.Set(font, 14.0f, "First\nSecond\nThird", 150.0f);
+    REQUIRE(layout.Lines().size() == 3);
+    b.Text(layout, Rect(0, 0, 150, layout.LineHeight() * 2), Colors::White, o);
+    o.maxLines = 2;
+    a.Text(layout, Rect(0, 0, 150, layout.LineHeight() * 4), Colors::White, o);
+    REQUIRE(!a.Vertices().empty() && a.Vertices().size() == b.Vertices().size());
+    for (size_t i = 0; i < a.Vertices().size(); ++i) {
+        CHECK_NEAR(a.Vertices()[i].pos.x, b.Vertices()[i].pos.x, 1e-4f);
+        CHECK_NEAR(a.Vertices()[i].pos.y, b.Vertices()[i].pos.y, 1e-4f);
+    }
 }

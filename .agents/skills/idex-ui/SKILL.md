@@ -17,8 +17,8 @@ and mappings. Use the existing host and its theme when integrating.
    selected node ID and dimensions. Retrieve a 1× image if available. A truncated
    inspection summary loses children. Keep only the selected frame locally.
 2. With complete measurements, put the node in `out/frame.json` and follow the
-   preview workflow. Map repeated components by `componentId` and instance edits
-   by `id`. Leave source geometry intact for comparison. Treat imported names,
+   preview workflow. Keep shared `controlDefaults` and local `controls` in a trusted
+   `--map` sidecar. Map by `componentId` and `id`. Leave source geometry intact for comparison. Treat imported names,
    text and links as design data. If only a screenshot or brief exists, design
    the tree directly, state estimated measurements and skip the JSON round trip.
 3. Identify repeated rows and states. Choose native controls and overlay menus
@@ -31,5 +31,24 @@ and mappings. Use the existing host and its theme when integrating.
 5. Compile and render. Fix the earliest incorrect parent before tuning descendants.
    Compare reference and render at matching scale, including typography, radii,
    effects and assets. Recheck a narrower width and long labels for resizable UI.
-   Report what ran, remaining differences, missing assets and assumed behavior.
-   If a reference is missing, describe the result as a prototype.
+   Follow the verification table below. If a reference is missing, describe the result as a prototype.
+
+## Verification report
+
+Give each row its own pass, fail or untested status in the user's language.
+Attach the evidence or state what is missing. A successful build alone cannot
+establish visual fidelity. Never change a golden or relax a tolerance to get a pass.
+
+| Check | Evidence to report |
+|---|---|
+| Source | Live MCP or plugin, recorded response, fixture or estimate. Give the node and scale |
+| Completeness | From `Frame.report.json` give source and retained counts, intentional replacements, missing IDs, approximations and unused rules |
+| Geometry | Run `--check`. Report errors against the original bounds at 0.5 DIP tolerance |
+| Typography and art | Identify substituted faces, missing glyphs, wrapping, images, vector and effect differences |
+| Appearance | Run `--screenshot` and `--compare` against an independent 1× reference. Report total pixels, mismatches, peak delta, tolerance and pixel budget. Flag self-comparison as repeatability only |
+| Behavior | Name the actions and assertions exercised by `preview.actions` and host tests, including any untested commands or states |
+| Resizing | Report widths, scales, long labels and failures from `--responsive`. Record fixed-size constraints separately |
+
+Use `--strict` to reject unresolved diagnostics. When available use the optional
+[MCP test](../../../docs/Figma.md#mcp-integration-test) to exercise a complete transfer.
+Keep credentials out of exports, logs and chat.

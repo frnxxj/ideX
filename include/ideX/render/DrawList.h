@@ -38,6 +38,7 @@ struct TextOptions {
     // Line height, letter spacing, paragraph spacing. Used when drawing a string; a TextLayout carries
     // its own spacing (TextLayout::Set / Update), so this field is ignored for it.
     TextSpacing spacing;
+    size_t maxLines = 0;  // 0 = limited only by the box when using ellipsis
 };
 
 // Gradient stops referenced by primitives (GpuPrim::info.z); resolved to LUT rows by the Renderer.
@@ -65,6 +66,7 @@ public:
 
     // --- State stacks -------------------------------------------------------
     void PushClipRect(const Rect& r, float radius = 0.0f, bool intersect = true);
+    void PushClipCorners(const Rect& r, CornerRadii radii, bool intersect = true);
     void PopClipRect();
     // Current clip in user space (axis-aligned bounds).
     Rect ClipRect() const;
@@ -143,7 +145,7 @@ public:
 private:
     struct ClipState {
         Rect devRect;  // device pixels
-        float radius = 0.0f;
+        CornerRadii radii;
     };
     struct LayerState {
         LayerDesc desc;  // opacity already multiplied by the enclosing opacity

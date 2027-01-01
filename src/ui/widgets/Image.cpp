@@ -9,6 +9,8 @@ namespace ideX::ui {
 // ===========================================================================
 Image::Image(TexturePtr tex, Fit f) : texture(std::move(tex)), fit(f) { hitTestVisible = false; }
 
+Image::Image(std::string_view utf8Path, Fit f) : Image(Texture::FromFile(utf8Path), f) {}
+
 Vec2 Image::OnMeasure(Vec2) {
     if (!texture) return {};
     float s = scale > 0.0f ? scale : 1.0f;

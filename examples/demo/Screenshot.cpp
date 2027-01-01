@@ -51,14 +51,12 @@ bool SavePngBgra(const wchar_t* path, int w, int h, const unsigned char* bgra, U
 
 } // namespace
 
-bool SaveScreenshot(ideX::Application& app, const char* path) {
+bool SaveFrame(ideX::ui::Context& ctx, ideX::dx11::Backend& backend,
+               ideX::Renderer& renderer, const char* path) {
     using namespace ideX;
-    ui::Context& ctx = app.Context();
     const float scale = ctx.PixelScale();
     const int w = (int)(ctx.ViewportSize().x * scale + 0.5f), h = (int)(ctx.ViewportSize().y * scale + 0.5f);
     if (w <= 0 || h <= 0) return false;
-    // The demo always runs on the D3D11 backend of ideX::Application.
-    auto& backend = static_cast<dx11::Backend&>(app.Backend());
     ID3D11Device* dev = backend.Device();
     ID3D11DeviceContext* dc = backend.Context();
 
@@ -77,7 +75,7 @@ bool SaveScreenshot(ideX::Application& app, const char* path) {
     // The lists still hold the last rendered frame (they are cleared by the next Update()).
     const DrawList* lists[] = {&ctx.BackgroundDrawList(), &ctx.Render(), &ctx.ForegroundDrawList()};
     backend.SetRenderTarget(rtv.Get(), w, h);
-    app.GetRenderer().Render(lists, w, h, scale, ui::Theme::Dark().background);
+    renderer.Render(lists, w, h, scale, ctx.GetTheme().background);
 
     td.Usage = D3D11_USAGE_STAGING;
     td.BindFlags = 0;
@@ -87,13 +85,18 @@ bool SaveScreenshot(ideX::Application& app, const char* path) {
     dc->CopyResource(staging.Get(), tex.Get());
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(dc->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
     std::wstring wpath(size_t(n > 0 ? n : 1), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath.data(), n);
     bool ok = SavePngBgra(wpath.c_str(), w, h, (const unsigned char*)m.pData, m.RowPitch);
+    if (SUCCEEDED(init)) CoUninitialize();
     dc->Unmap(staging.Get(), 0);
     return ok;
+}
+
+bool SaveScreenshot(ideX::Application& app, const char* path) {
+    return SaveFrame(app.Context(), static_cast<ideX::dx11::Backend&>(app.Backend()), app.GetRenderer(), path);
 }
 
 } // namespace demo

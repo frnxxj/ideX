@@ -1,5 +1,7 @@
 // Convert one Figma frame into a retained ideX tree. No network or npm dependencies.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function requireValue(ok, message) {
@@ -88,12 +90,27 @@ function container(n, box, set, warn) {
     return { ...box, left: padding[0], top: padding[1], row, flow };
 }
 
-function label(n, set, warn) {
+function characters(n, warn) {
+    const text = n.characters;
+    switch ((n.style ?? n).textCase) {
+    case 'UPPER': return text.toUpperCase();
+    case 'LOWER': return text.toLowerCase();
+    case 'TITLE': return text.replace(/\p{L}[\p{L}\p{M}]*/gu, word =>
+        word[0].toUpperCase() + word.slice(1).toLowerCase());
+    case undefined: case 'ORIGINAL': return text;
+    default: warn('Review unsupported text case'); return text;
+    }
+}
+
+function label(n, set, warn, fonts) {
     const s = n.style ?? n;
     if (s.fontSize != null) set('fontSize = ' + f(s.fontSize));
-    if (s.fontWeight >= 600) set('font = parent->GetTheme().BoldFont()');
-    if (s.fontFamily || s.fontWeight || s.italic)
-        warn(`Check theme font against ${s.fontFamily ?? 'source'} ${s.fontWeight ?? ''}${s.italic ? ' italic' : ''}`);
+    const face = `${s.fontFamily ?? 'source'} ${s.fontWeight ?? 400}${s.italic ? ' italic' : ''}`;
+    if (fonts.has(face)) set('font = ' + fonts.get(face) + '()');
+    else {
+        if (s.fontWeight >= 600) set('font = parent->GetTheme().BoldFont()');
+        if (s.fontFamily || s.fontWeight || s.italic) warn('Theme substitution for ' + face);
+    }
     if (s.lineHeightPx != null || s.letterSpacing != null || s.paragraphSpacing != null) {
         set('spacing.emplace()');
         if (s.lineHeightPx != null) set(`spacing->lineHeight = LineHeight::Px(${f(s.lineHeightPx)})`);
@@ -104,9 +121,17 @@ function label(n, set, warn) {
     if (horizontal === 'JUSTIFIED') warn('Justified text falls back to left alignment');
     else set('align = TextAlign::' + choice({ LEFT: 'Left', CENTER: 'Center', RIGHT: 'Right' }, horizontal));
     set('valign = TextVAlign::' + choice({ TOP: 'Top', CENTER: 'Center', BOTTOM: 'Bottom' }, s.textAlignVertical ?? 'TOP'));
-    if (s.textTruncation === 'ENDING') set('ellipsis = true');
-    else if (s.textAutoResize === 'HEIGHT' || s.textAutoResize === 'NONE') set('wrap = true');
+    const truncate = s.textTruncation === 'ENDING' || s.textAutoResize === 'TRUNCATE';
+    if (truncate) {
+        set('ellipsis = true');
+        if (s.maxLines != null) {
+            requireValue(Number.isInteger(s.maxLines) && s.maxLines > 0 && s.maxLines <= 100000, 'Invalid maxLines');
+            set('maxLines = ' + s.maxLines);
+        }
+    }
+    if (truncate ? s.maxLines > 1 : ['HEIGHT', 'NONE'].includes(s.textAutoResize)) set('wrap = true');
     const fills = visible(n.fills);
+    if (n.fills && !fills.length) set('opacity = 0.0f');
     if (fills[0]?.type === 'SOLID') set('color = ' + color(fills[0].color, fills[0].opacity));
     if (fills.length > 1 || (fills.length && fills[0].type !== 'SOLID') ||
         n.characterStyleOverrides?.length || visible(n.effects).length || visible(n.strokes).length)
@@ -147,7 +172,7 @@ function style(n, set, warn) {
 }
 
 // Explicit replacements consume the subtree. A component name alone cannot tell us its behavior.
-function control(c) {
+function control(c, parameter) {
     const text = str(c.text ?? '');
     switch (c.type) {
     case 'Button': {
@@ -158,7 +183,7 @@ function control(c) {
     case 'Toggle':
     case 'Checkbox':
         requireValue(typeof c.checked === 'boolean', 'Expected checked boolean');
-        return `Add<${c.type}>(${text}, ${c.checked})`;
+        return `Add<${c.type}>(${text}, ${parameter('checked', String(c.checked), 'bool')})`;
     case 'TextBox':
         return `Add<TextBox>(${text}, ${str(c.placeholder ?? '')})`;
     case 'ComboBox': {
@@ -176,41 +201,199 @@ function control(c) {
     }
 }
 
-export function convert(input) {
+// Convert Figma's separate filled and outlined SVG regions without re-stroking paths.
+function vector(n, box, warn) {
+    const paths = [];
+    for (const [geometry, paints] of [[n.fillGeometry, visible(n.fills)], [n.strokeGeometry, visible(n.strokes)]]) {
+        if (!paints.length) continue;
+        if (paints.length !== 1 || paints[0].type !== 'SOLID' || !geometry?.length) return;
+        const p = paints[0];
+        const hex = ['r', 'g', 'b'].map(k => Math.round(num(p.color[k]) * 255).toString(16).padStart(2, '0')).join('');
+        for (const part of geometry) {
+            if (typeof part.path !== 'string' || !/^[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/.test(part.path)) return;
+            const rule = part.windingRule === 'EVENODD' ? 'evenodd' : 'nonzero';
+            const alpha = num(p.color.a ?? 1) * num(p.opacity ?? 1);
+            // Figma splits crossing stroke outlines into lobes touching at a junction.
+            // Tessellate those separately, keeping nested rings (holes) together.
+            const rings = part.path.trim().split(/(?<=Z)\s*(?=M)/);
+            const starts = rings.map(r => r.match(/^M\s*([-+.\deE]+)[, ]+([-+.\deE]+)/)?.slice(1).join(' '));
+            const junction = geometry === n.strokeGeometry && starts.every(Boolean) &&
+                             new Set(starts).size < starts.length;
+            if (junction) warn('Check antialiasing and fill at the split stroke junction');
+            for (const d of junction ? rings : [part.path])
+                paths.push(`<path fill="#${hex}" fill-opacity="${alpha}" fill-rule="${rule}" d="${d}"/>`);
+        }
+    }
+    if (!paths.length || !box.width || !box.height) return;
+    return `<svg width="${box.width}" height="${box.height}" viewBox="0 0 ${box.width} ${box.height}">${paths.join('')}</svg>`;
+}
+
+const identifier = s => String(s).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Layer';
+const visualStates = ['default', 'hover', 'pressed', 'focus', 'disabled'];
+function stateName(n) {
+    const raw = n.name?.match(/(?:^|,\s*)State\s*=\s*([^,]+)/i)?.[1]?.trim().toLowerCase();
+    return new Map([['active', 'pressed'], ['hovered', 'hover'], ['focused', 'focus'],
+        ['normal', 'default']]).get(raw) ?? raw;
+}
+
+function indexed(root, external = {}) {
+    const all = new Map(), variants = new Map();
+    function indexVariants(children) {
+        const groups = new Map();
+        for (const v of visible(children)) {
+            const key = v.name?.split(',').map(p => p.trim()).filter(s => !/^State\s*=/i.test(s)).sort().join(',') ?? '';
+            if (!groups.has(key)) groups.set(key, {});
+            const group = groups.get(key);
+            const state = stateName(v);
+            if (visualStates.includes(state)) group[state] = v;
+            variants.set(v.id, group);
+        }
+    }
+    for (const family of Object.values(external)) indexVariants(family);
+    function collect(n, parent) {
+        requireValue(typeof n.id === 'string' && n.id && !all.has(n.id), 'Missing or duplicate ID: ' + n.id);
+        all.set(n.id, { node: n, parent });
+        if (n.type === 'COMPONENT_SET') indexVariants(n.children);
+        for (const child of visible(n.children)) collect(child, n.id);
+    }
+    collect(root);
+    return { all, variants };
+}
+
+// An explicit name tag allows mapping a design without editing its export.
+// Require an initial value for switches, sliders and other stateful inputs.
+function taggedControl(n) {
+    const tag = n.name?.match(/^ideX\/(Button|TextBox|Toggle|Checkbox)(?:\/(on|off))?\s*:\s*(.+)$/i);
+    if (!tag) return;
+    const type = ['Button', 'TextBox', 'Toggle', 'Checkbox'].find(t => t.toLowerCase() === tag[1].toLowerCase());
+    if (type === 'TextBox') return { type, placeholder: tag[3], accessibleName: tag[3] };
+    if (type === 'Button') return { type, text: tag[3] };
+    if (tag[2]) return { type, checked: tag[2].toLowerCase() === 'on', text: tag[3] };
+}
+
+function mergeMap(a, b) {
+    const map = new Map(Object.entries(a ?? {}));
+    for (const [id, fields] of Object.entries(b ?? {})) map.set(id, { ...map.get(id), ...fields });
+    return map;
+}
+
+export function convert(input, library = {}) {
     const nodes = input.nodes && Object.values(input.nodes);
     if (nodes) requireValue(nodes.length === 1, 'Select exactly one frame');
-    const root = nodes ? nodes[0]?.document : input.document ?? input;
+    // REST wraps each node in {document}. figma-mcp-free returns the node itself.
+    const root = nodes ? nodes[0]?.document ?? nodes[0] : input.document ?? input;
     requireValue(root && root.visible !== false, 'Missing or hidden frame');
     const origin = readBox(root);
     requireValue(origin.width > 0 && origin.height > 0, 'Empty frame');
-    const controls = new Map(Object.entries(input.controls ?? {}));
-    const defaults = new Map(Object.entries(input.controlDefaults ?? {}));
-    const seen = new Set(), body = [], expected = [], warnings = [];
+    const { all, variants } = indexed(root, input.componentVariants);
+    const rows = new Map();
+    const controls = mergeMap(library.controls, input.controls);
+    const defaults = mergeMap(library.controlDefaults, input.controlDefaults);
+    const usedDefaults = new Set(), emitted = new Set(), replaced = new Map(), missing = new Set();
+    const warnings = [], issues = [], functions = [], styles = new Map(), assets = [], fonts = new Map();
+    const mapped = new Map(), expected = [], bindings = [], labels = [];
+    const images = new Map(Object.entries(library.images ?? {}));
+    const diagnostic = (id, message, severity = 'review') => {
+        issues.push({ id, severity, message });
+        warnings.push(`${id} (${all.get(id)?.node.name ?? all.get(id)?.node.type ?? 'rule'}): ${message}`);
+    };
+    for (const [face, file] of Object.entries(library.fonts ?? {})) {
+        const name = 'Font_' + identifier(face) + '_' + fonts.size;
+        fonts.set(face, name);
+        assets.push(`inline ideX::FontPtr ${name}() {
+    static const auto font = ideX::Font::LoadFromFile(${str(file)});
+    return font;
+}`);
+    }
 
-    function visit(n, parent) {
+    function boxStyle(n, warn) {
+        const lines = [];
+        style(n, line => lines.push('    box.' + line.slice('style.'.length) + ';'), warn);
+        if (!lines.length) return 'ideX::ui::BoxStyle{}';
+        const code = lines.join('\n');
+        if (!styles.has(code)) styles.set(code, 'Style_' + identifier(n.name ?? n.id) + '_' + styles.size);
+        return styles.get(code) + '()';
+    }
+
+    function addStates(n, c, body, name, warn) {
+        const definitions = { ...variants.get(n.componentId), ...c.states };
+        if (!Object.keys(definitions).length) return;
+        const calls = new Map();
+        for (const [state, source] of Object.entries(definitions)) {
+            requireValue(visualStates.includes(state), n.id + ': unknown state ' + state);
+            const ref = typeof source === 'string' ? all.get(source)?.node : source;
+            requireValue(ref && typeof ref === 'object', n.id + ': unknown style reference ' + source);
+            calls.set(state, boxStyle(ref, warn));
+            if (ref.hasChildren || ref.children?.length) warn('Only the variant box is mapped for ' + state);
+        }
+        const normal = calls.get('default') ?? 'ideX::ui::BoxStyle{}';
+        body.push(`    ${name}->style = ${normal};`, `    ${name}->onUpdate = [control = ${name}](float) {`);
+        const rules = { disabled: '!control->IsEnabled()', pressed: 'control->IsPressed()',
+            focus: 'control->IsFocusVisible()', hover: 'control->IsHovered()' };
+        for (const [state, condition] of Object.entries(rules)) {
+            if (calls.has(state))
+                body.push(`        if (${condition}) { control->style = ${calls.get(state)}; return; }`);
+        }
+        body.push(`        control->style = ${normal};`, '    };');
+    }
+
+    function emit(n, parent, target, row, slot = 0) {
         const id = n.id;
-        requireValue(typeof id === 'string' && id && !seen.has(id), 'Missing or duplicate ID: ' + id);
-        seen.add(id);
+        const warn = msg => diagnostic(id, msg);
         const box = readBox(n, parent);
-        const name = 'w' + seen.size;
-        const set = stmt => body.push(`    ${name}->${stmt};`);
-        const warn = msg => warnings.push(`${id} (${n.name ?? n.type}): ${msg}`);
         const base = n.type === 'INSTANCE' && defaults.get(n.componentId);
-        const c = base ? { ...base, ...controls.get(id) } : controls.get(id);
-        const text = n.type === 'TEXT';
-        const add = c ? control(c) : text ? `Add<Label>(${str(n.characters)})` : 'Add<Widget>()';
-        body.push(`    auto* ${name} = ${parent?.name ?? 'parent'}->${add};`);
-        set('id = ' + str(id));
+        if (base) usedDefaults.add(n.componentId);
+        const tag = taggedControl(n);
+        const c = base || tag || controls.has(id) ? { ...tag, ...base, ...controls.get(id) } : undefined;
+        const text = n.type === 'TEXT' && !c;
+        const children = visible(n.children);
+        const branch = !c && !text && children.length;
+        // Share flat settings rows only when all generated layout and paint operations match.
+        // Parameterize data while emitting it. Never rewrite user strings in generated code.
+        const rowRoot = branch && n.layoutMode === 'HORIZONTAL' && children.length <= 6 &&
+            children.every(child => !visible(child.children).length);
+        if (rowRoot) row = { params: [], args: [] };
+        const parameter = (kind, value, type = 'const char*') => {
+            if (!row) return value;
+            const key = kind + (rowRoot ? 0 : slot);
+            row.params.push(type + ' ' + key);
+            row.args.push(value);
+            return key;
+        };
+        const name = row ? (rowRoot ? 'row' : 'item' + slot) :
+            'node_' + identifier(n.name ?? n.id).slice(0, 48).replace(/_$/, '') + '_' + emitted.size;
+        const body = branch ? [] : target;
+        if (branch) body.push('    using namespace ideX;', '    using namespace ideX::ui;');
+        const set = stmt => body.push(`    ${name}->${stmt};`);
+        const img = images.get(id) ?? images.get(visible(n.fills).find(p => p.type === 'IMAGE')?.imageRef);
+        const svg = !c && !text && !img && ['VECTOR', 'ELLIPSE', 'STAR', 'LINE', 'BOOLEAN_OPERATION', 'REGULAR_POLYGON'].includes(n.type)
+            ? vector(n, box, warn) : undefined;
+        let add = 'Add<Widget>()';
+        if (c) {
+            requireValue(c.enabled === undefined || typeof c.enabled === 'boolean', id + ': enabled must be boolean');
+            add = control(c, parameter);
+            mapped.set(id, c);
+            controls.delete(id);
+        } else if (text) add = `Add<Label>(${parameter('text', str(characters(n, warn)))})`;
+        else if (img) add = `Add<Image>(${str(img)}, Image::Fit::Cover)`;
+        else if (svg) {
+            const literal = svg.match(/[\s\S]{1,8000}/g).map(str).join('\n        ');
+            add = `Add<SvgIcon>(SvgImage::FromMemory(${literal}))`;
+        }
+        emitted.add(id);
+        const owner = branch ? 'parent' : parent?.name ?? 'parent';
+        body.push(`    auto* ${name} = ${owner}->${add};`);
+        set('id = ' + parameter('id', str(id)));
         layout(n, box, parent, set);
         const rect = [box.x - origin.x, box.y - origin.y, box.width, box.height];
         expected.push(`    {${str(id)}, {${rect.map(f).join(', ')}}},`);
         if (n.opacity != null && n.opacity !== 1) set('opacity = ' + f(n.opacity));
         if (n.rotation || n.isMask || n.itemReverseZIndex || (n.blendMode && !['NORMAL', 'PASS_THROUGH'].includes(n.blendMode)))
             warn('Review transform, mask, stacking or blend mode');
-
+        if (n.strokesIncludedInLayout || n.strokeDashes?.length || n.individualStrokeWeights)
+            warn('Review layout and stroke metrics');
         if (c) {
-            controls.delete(id);
-            if (c.accessibleName) set('accessibleName = ' + str(c.accessibleName));
+            if (c.accessibleName) set('accessibleName = ' + parameter('accessibleName', str(c.accessibleName)));
             else if (!c.text || ['Slider', 'TextBox', 'ComboBox'].includes(c.type))
                 warn('Supply accessibleName for this control');
             if (c.enabled === false) set('enabled = false');
@@ -218,49 +401,199 @@ export function convert(input) {
                 requireValue(num(c.step) >= 0, 'Negative slider step');
                 set('step = ' + f(c.step));
             }
+            addStates(n, c, body, name, warn);
         } else if (text) {
-            label(n, set, warn);
+            label(n, set, warn, fonts);
+            labels.push(id);
         } else {
-            const supported = ['FRAME', 'COMPONENT', 'GROUP', 'INSTANCE', 'RECTANGLE', 'SECTION'].includes(n.type);
-            if (!supported) warn(`${n.type} kept as an empty box. Replace with SvgIcon, Image or custom drawing`);
-            else style(n, set, warn);
-            if (n.type === 'INSTANCE' || n.type === 'COMPONENT') warn('Review component behavior and control mapping');
-            if (n.type === 'RECTANGLE' || !supported) set('hitTestVisible = false');
+            const supported = ['FRAME', 'COMPONENT', 'COMPONENT_SET', 'GROUP', 'INSTANCE', 'RECTANGLE', 'SECTION'].includes(n.type);
+            if (svg) {
+                set('tint = false');
+                if (visible(n.effects).length) warn('Effects on SVG paths require review');
+            } else if (img) {
+                if (n.cornerRadius) set('radius = ' + f(n.cornerRadius));
+                warn('Review mapped raster crop and effects');
+            } else if (!supported) {
+                missing.add(id);
+                diagnostic(id, n.type + ' kept as an empty box. Supply an asset or geometry=paths', 'missing');
+            } else {
+                const paint = boxStyle(n, warn);
+                if (!paint.endsWith('{}')) set('style = ' + paint);
+                if (visible(n.fills).some(p => p.type === 'IMAGE')) missing.add(id);
+            }
+            if (n.type === 'INSTANCE' || n.type === 'COMPONENT' || n.interactions?.length || n.reactions?.length ||
+                /^(button|checkbox|toggle|slider|switch|input|combobox)\b/i.test(n.name ?? ''))
+                warn('Review unmapped component or interaction');
+            // Background frames, groups and artwork should never steal a sibling control's click.
+            set('hitTestVisible = false');
             const childParent = { ...container(n, box, set, warn), name };
-            if (supported) for (const child of visible(n.children)) visit(child, childParent);
+            children.forEach((child, i) => emit(child, childParent, body, row, i + 1));
+        }
+        if (branch) {
+            body.push(`    return ${name};`, '}');
+            const params = ['ideX::ui::Widget* parent', ...(row?.params ?? [])].join(', ');
+            const args = [parent?.name ?? 'parent', ...(row?.args ?? [])].join(', ');
+            const code = body.join('\n');
+            const key = params + '\n' + code;
+            let builder = row && rows.get(key);
+            if (!builder) {
+                builder = row ? 'BuildRow_' + identifier(n.name ?? n.id) + '_' + rows.size : 'Build_' + name;
+                functions.push(`inline ideX::ui::Widget* ${builder}(${params}) {\n${code}`);
+                if (row) rows.set(key, builder);
+            }
+            target.push(`    ${parent ? '' : 'return '}${builder}(${args});`);
+        } else if (!parent) target.push(`    return ${name};`);
+    }
+
+    const main = ['inline ideX::ui::Widget* Build(ideX::ui::Widget* parent) {',
+                  '    using namespace ideX;', '    using namespace ideX::ui;'];
+    emit(root, null, main);
+    main.push('}');
+    requireValue(!controls.size, 'Unused control IDs: ' + [...controls.keys()].join(', '));
+    // Audit the original visible tree independently of code emission.
+    for (const [id, item] of all) {
+        if (emitted.has(id)) continue;
+        const owner = mapped.has(item.parent) ? item.parent : replaced.get(item.parent);
+        if (owner) replaced.set(id, owner);
+        else {
+            missing.add(id);
+            diagnostic(id, 'Visible node not emitted', 'missing');
         }
     }
-    visit(root);
-    requireValue(!controls.size, 'Unused control IDs: ' + [...controls.keys()].join(', '));
-    const header = `// Generated by tools/figma/convert.mjs. Keep event handlers outside this file.
-#pragma once
-#include "ideX/ideX.h"
+    const unused = [...defaults.keys()].filter(id => !usedDefaults.has(id));
+    for (const id of unused) diagnostic(id, 'Unused componentId in controlDefaults', 'unused');
+    const report = { source: all.size, retained: emitted.size, replacements: Object.fromEntries(replaced),
+        missing: [...missing], mapped: Object.fromEntries([...mapped].map(([id, c]) => [id, c.type])),
+        matchedDefaults: [...usedDefaults], unusedDefaults: unused, issues };
 
-namespace figma_ui {
+    const styleFns = [...styles].map(([body, name]) => `inline ideX::ui::BoxStyle ${name}() {
+    using namespace ideX;
+    ui::BoxStyle box;
+${body}
+    return box;
+}`);
+    const test = input.preview ?? library.preview ?? {};
+    const steps = (test.actions ?? []).map(action => {
+        requireValue(emitted.has(action.id), 'Unknown action ID ' + action.id);
+        const op = choice({ click: 'Click', enter: 'Enter', space: 'Space', expect: 'Expect', hover: 'Hover',
+                            press: 'Press', release: 'Release', focus: 'Focus' }, action.op);
+        const value = action.value ?? '';
+        requireValue(['boolean', 'number', 'string'].includes(typeof value), 'Invalid action value');
+        return `    {Op::${op}, ${str(action.id)}, ${str(String(value))}},`;
+    });
+    for (const [id, c] of mapped) {
+        if (c.readout != null) {
+            requireValue(c.type === 'Slider' && labels.includes(c.readout), 'Invalid slider readout ' + id);
+            bindings.push(`    {${str(id)}, ${str(c.readout)}, ${str(c.suffix ?? '')}},`);
+        }
+        if (c.reset != null) {
+            requireValue(c.type === 'Button' && Array.isArray(c.reset), 'Expected button reset array');
+            for (const target of c.reset) {
+                requireValue(mapped.has(target) && mapped.get(target).type !== 'Button', 'Unknown reset target ' + target);
+                bindings.push(`    {${str(id)}, ${str(target)}, ""},`);
+            }
+        }
+    }
+    const theme = [];
+    for (const key of ['accent', 'track', 'background', 'text']) {
+        const hex = test.theme?.[key];
+        if (hex === undefined) continue;
+        requireValue(typeof hex === 'string' && /^[0-9a-f]{6}$/i.test(hex), 'Expected RGB hex color');
+        const col = `ideX::Color::Hex(0x${hex}u)`;
+        theme.push(key === 'accent' ? `    theme.SetAccent(${col});` : `    theme.${key} = ${col};`);
+    }
+    if (test.theme?.radius != null) theme.push('    theme.radius = ' + f(test.theme.radius) + ';');
+    // Hash emitted code rather than the REST envelope or canvas origin.
+    const hash = createHash('sha256').update(JSON.stringify([assets, styleFns, functions, main, expected,
+        steps, bindings, theme, all.size, replaced.size, missing.size, issues.length])).digest('hex').slice(0, 16);
+    const namespace = 'Screen_' + identifier(root.name ?? root.id).slice(0, 50).replace(/_$/, '') + '_' + hash;
+    report.namespace = namespace;
+    const header = `// Generated by tools/figma/convert.mjs. Screen: ideXFrames::${namespace}
+#pragma once
+#ifndef IDEX_FIGMA_SCREEN_${namespace}
+#define IDEX_FIGMA_SCREEN_${namespace}
+#include "ideX/ideX.h"
+#include <array>
+
+namespace ideXFrames::${namespace} {
 inline constexpr ideX::Vec2 size{${f(origin.width)}, ${f(origin.height)}};
 struct Placement { const char* id; ideX::Rect rect; };
 inline constexpr Placement expected[] = {
 ${expected.join('\n')}
 };
 
-inline ideX::ui::Widget* Build(ideX::ui::Widget* parent) {
-    using namespace ideX;
-    using namespace ideX::ui;
-${body.join('\n')}
-    return w1;
+${[...assets, ...styleFns, ...functions, main.join('\n')].join('\n\n')}
+
+// Preview-only metadata. Build never installs application actions.
+inline constexpr size_t sourceCount = ${all.size}, replacedCount = ${replaced.size};
+inline constexpr size_t missingCount = ${missing.size}, issueCount = ${issues.length};
+enum class Op { Click, Enter, Space, Expect, Hover, Press, Release, Focus };
+struct Step { Op op; const char* id; const char* value; };
+inline constexpr std::array<Step, ${steps.length}> steps{{
+${steps.join('\n')}
+}};
+struct Binding { const char* id; const char* target; const char* suffix; };
+inline constexpr std::array<Binding, ${bindings.length}> bindings{{
+${bindings.join('\n')}
+}};
+inline void Configure([[maybe_unused]] ideX::ui::Theme& theme) {
+${theme.join('\n')}
 }
-} // namespace figma_ui
+inline bool FontsAvailable() {
+    return ${[...fonts.values()].map(fn => 'bool(' + fn + '())').join(' && ') || 'true'};
+}
+} // namespace ideXFrames::${namespace}
+
+// Convenience alias for a single screen. Use the named namespaces for multiple headers.
+#ifndef IDEX_FIGMA_DEFAULT_SCREEN
+#define IDEX_FIGMA_DEFAULT_SCREEN
+namespace figma_ui = ideXFrames::${namespace};
+#endif
+#endif
 `;
-    return { header, warnings };
+    return { header, warnings, report };
 }
+
+function checkPaths(paths) {
+    const seen = new Set();
+    for (const path of paths) {
+        const stat = statSync(path, { throwIfNoEntry: false, bigint: true });
+        const key = stat ? `${stat.dev}:${stat.ino}` : process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
+        requireValue(!seen.has(key), 'Input and output files must be distinct: ' + path);
+        seen.add(key);
+    }
+}
+const read = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     try {
-        const [source, output] = process.argv.slice(2);
-        requireValue(process.argv.length === 4, 'Usage: node tools/figma/convert.mjs frame.json Frame.h');
-        const input = JSON.parse(readFileSync(source, 'utf8').replace(/^\uFEFF/, ''));
-        const { header, warnings } = convert(input);
+        const [source, output, ...args] = process.argv.slice(2);
+        requireValue(source && output, 'Usage: node tools/figma/convert.mjs frame.json Frame.h [--map rules.json] [--report report.json] [--strict]');
+        let mapping, reportFile, strict = false;
+        while (args.length) {
+            const flag = args.shift();
+            if (flag === '--map' && args.length) mapping = args.shift();
+            else if (flag === '--report' && args.length) reportFile = args.shift();
+            else if (flag === '--strict') strict = true;
+            else throw new Error('Invalid option ' + flag);
+        }
+        checkPaths([source, output, mapping, reportFile].filter(Boolean));
+        const library = mapping ? read(mapping) : {};
+        const assetPaths = new Set();
+        for (const key of ['fonts', 'images']) {
+            for (const [id, file] of Object.entries(library[key] ?? {})) {
+                const path = resolve(dirname(mapping), file);
+                requireValue(statSync(path, { throwIfNoEntry: false })?.isFile(), 'Missing asset for ' + id + ': ' + path);
+                library[key][id] = path;
+                assetPaths.add(path);
+            }
+        }
+        for (const asset of assetPaths) checkPaths([asset, output, reportFile].filter(Boolean));
+        const { header, warnings, report } = convert(read(source), library);
         for (const warning of warnings) console.error('Review:', warning);
+        if (reportFile) writeFileSync(reportFile, JSON.stringify(report, null, 2) + '\n');
+        if (strict && (report.missing.length || report.issues.some(i => i.severity !== 'unused')))
+            throw new Error('Unresolved import diagnostics');
         writeFileSync(output, header);
     } catch (error) {
         console.error('ideX Figma:', error.message);

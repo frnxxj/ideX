@@ -1,0 +1,187 @@
+{
+  "document": {
+    "id": "root",
+    "type": "FRAME",
+    "x": 0,
+    "y": 0,
+    "width": 500,
+    "height": 370,
+    "fills": [{"type": "SOLID", "color": {"r": 0.0784, "g": 0.098, "b": 0.1373}}],
+    "children": [
+      {
+        "id": "title",
+        "type": "TEXT",
+        "x": 22,
+        "y": 14,
+        "width": 450,
+        "height": 32,
+        "characters": "Проверка переноса",
+        "style": {"fontSize": 22, "lineHeightPx": 32, "textAlignVertical": "CENTER"},
+        "fills": [{"type": "SOLID", "color": {"r": 0.902, "g": 0.9176, "b": 0.9412}}]
+      },
+      {
+        "id": "visibility-label",
+        "type": "TEXT",
+        "x": 22,
+        "y": 62,
+        "width": 220,
+        "height": 24,
+        "characters": "Заливка выключена",
+        "style": {"fontSize": 15, "lineHeightPx": 24, "textAlignVertical": "CENTER"},
+        "fills": [{"type": "SOLID", "color": {"r": 0.6118, "g": 0.6824, "b": 0.7529}}]
+      },
+      {
+        "id": "hidden-text",
+        "type": "TEXT",
+        "x": 266,
+        "y": 62,
+        "width": 210,
+        "height": 24,
+        "characters": "Скрытый текст",
+        "style": {"fontSize": 15, "lineHeightPx": 24, "textAlignVertical": "CENTER"},
+        "fills": [{"type": "SOLID", "visible": false, "color": {"r": 0.4039, "g": 0.8431, "b": 0.8118}}]
+      },
+      {
+        "id": "case-label",
+        "type": "TEXT",
+        "x": 22,
+        "y": 98,
+        "width": 220,
+        "height": 24,
+        "characters": "Верхний регистр",
+        "style": {"fontSize": 15, "lineHeightPx": 24, "textAlignVertical": "CENTER"},
+        "fills": [{"type": "SOLID", "color": {"r": 0.6118, "g": 0.6824, "b": 0.7529}}]
+      },
+      {
+        "id": "case-text",
+        "type": "TEXT",
+        "x": 266,
+        "y": 98,
+        "width": 210,
+        "height": 24,
+        "characters": "профиль",
+        "style": {"fontSize": 15, "lineHeightPx": 24, "textAlignVertical": "CENTER", "textCase": "UPPER"},
+        "fills": [{"type": "SOLID", "color": {"r": 0.4039, "g": 0.8431, "b": 0.8118}}]
+      },
+      {
+        "id": "clip-label",
+        "type": "TEXT",
+        "x": 22,
+        "y": 146,
+        "width": 220,
+        "height": 24,
+        "characters": "Скруглить левые углы",
+        "style": {"fontSize": 15, "lineHeightPx": 24, "textAlignVertical": "CENTER"},
+        "fills": [{"type": "SOLID", "color": {"r": 0.6118, "g": 0.6824, "b": 0.7529}}]
+      },
+      {
+        "id": "clip",
+        "type": "FRAME",
+        "x": 266,
+        "y": 140,
+        "width": 130,
+        "height": 36,
+        "clipsContent": true,
+        "rectangleCornerRadii": [18,0,0,18],
+        "children": [
+          {
+            "id": "clip-fill",
+            "type": "RECTANGLE",
+            "x": 0,
+            "y": 0,
+            "width": 130,
+            "height": 36,
+            "fills": [{"type": "SOLID", "color": {"r": 0.4039, "g": 0.8431, "b": 0.8118}}]
+          }
+        ]
+      },
+      {
+        "id": "toggle-label",
+        "type": "TEXT",
+        "x": 22,
+        "y": 194,
+        "width": 228,
+        "height": 24,
+        "characters": "Область переключателя",
+        "style": {"fontSize": 15, "lineHeightPx": 24, "textAlignVertical": "CENTER"},
+        "fills": [{"type": "SOLID", "color": {"r": 0.6118, "g": 0.6824, "b": 0.7529}}]
+      },
+      {
+        "id": "mark",
+        "type": "RECTANGLE",
+        "x": 265,
+        "y": 195,
+        "width": 26,
+        "height": 22,
+        "fills": [{"type": "SOLID", "color": {"r": 0.0784, "g": 0.098, "b": 0.1373}}],
+        "strokeAlign": "OUTSIDE",
+        "strokeWeight": 1,
+        "strokes": [{"type": "SOLID", "color": {"r": 1, "g": 0.6039, "b": 0.3843}}]
+      },
+      {"id": "mini", "type": "INSTANCE", "x": 266, "y": 198, "width": 24, "height": 16},
+      {
+        "id": "react-label",
+        "type": "TEXT",
+        "x": 22,
+        "y": 246,
+        "width": 220,
+        "height": 24,
+        "characters": "Декор над кнопкой",
+        "style": {"fontSize": 15, "lineHeightPx": 24, "textAlignVertical": "CENTER"},
+        "fills": [{"type": "SOLID", "color": {"r": 0.6118, "g": 0.6824, "b": 0.7529}}]
+      },
+      {"id": "activate", "type": "INSTANCE", "x": 266, "y": 237, "width": 164, "height": 42},
+      {
+        "id": "decoration",
+        "type": "GROUP",
+        "x": 266,
+        "y": 237,
+        "width": 164,
+        "height": 42,
+        "children": [
+          {
+            "id": "highlight",
+            "type": "RECTANGLE",
+            "x": 0,
+            "y": 0,
+            "width": 164,
+            "height": 42,
+            "fills": [{"type": "SOLID", "color": {"r": 1, "g": 1, "b": 1}}],
+            "opacity": 0.03,
+            "cornerRadius": 6
+          }
+        ]
+      },
+      {
+        "id": "wrap-label",
+        "type": "TEXT",
+        "x": 22,
+        "y": 296,
+        "width": 220,
+        "height": 24,
+        "characters": "Две строки с многоточием",
+        "style": {"fontSize": 15, "lineHeightPx": 24, "textAlignVertical": "CENTER"},
+        "fills": [{"type": "SOLID", "color": {"r": 0.6118, "g": 0.6824, "b": 0.7529}}]
+      },
+      {
+        "id": "multi",
+        "type": "TEXT",
+        "x": 266,
+        "y": 296,
+        "width": 160,
+        "height": 40,
+        "characters": "Выберите удобное устройство вывода звука",
+        "style": {
+          "fontSize": 15,
+          "lineHeightPx": 20,
+          "textAlignVertical": "CENTER",
+          "textAutoResize": "NONE",
+          "textTruncation": "ENDING",
+          "maxLines": 2
+        },
+        "fills": [{"type": "SOLID", "color": {"r": 0.4039, "g": 0.8431, "b": 0.8118}}]
+      }
+    ]
+  },
+  "controls": {"mini": {"type": "Toggle", "checked": true, "accessibleName": "Компактный"}, "activate": {"type": "Button", "text": "Применить"}}
+}

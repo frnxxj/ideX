@@ -54,7 +54,7 @@ struct Prim
     float4 paintY;      // gradient row 1 (b, d, ty), w: LUT v
     float4 extra;       // shadow: second rect center.xy, halfSize.xy
     float4 extraRadii;  // shadow: second rect radii
-    uint4  info;        // x: type | flags << 8, y: paint type, z: gradient index, w: reserved
+    uint4  info;        // x: type | flags << 8, y: paint type, z: gradient index, w: packed clip radii
 };
 
 StructuredBuffer<Prim> gPrims    : register(t0);
@@ -341,7 +341,10 @@ float ClipCoverage(float2 px, Prim p, uint flags)
     float2 c = 0.5 * (p.clip.xy + p.clip.zw);
     float2 h = 0.5 * (p.clip.zw - p.clip.xy);
     float r = (flags & FLAG_CLIP_ROUNDED) ? p.clipParams.x : 0.0;
-    return saturate(0.5 - SdRoundRect(px - c, h, r.xxxx));
+    float4 corners = r.xxxx;
+    if (p.info.w != 0)
+        corners = float4((p.info.wwww >> uint4(0, 8, 16, 24)) & 255u) * (r / 255.0);
+    return saturate(0.5 - SdRoundRect(px - c, h, corners));
 }
 
 // ---------------------------------------------------------------------------
