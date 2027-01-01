@@ -16,6 +16,11 @@ or to UI code), so Vulkan, OpenGL, Linux and macOS can be added as new backends 
 Documentation: this README (building, integration, examples), the [API overview](docs/API.md) (every
 module and where its reference header is) and the [changelog](CHANGELOG.md).
 
+**Design to UI.** [Port a Figma frame to ideX](docs/Figma.md) with an optional local
+exporter, C++ generator and layout checker. Try the interactive sound settings example
+without a Figma account. Coding agents can start with [AGENTS.md](AGENTS.md)
+or the [idex-ui skill](.agents/skills/idex-ui/SKILL.md).
+
 ![backend_test: primitives, gradients, shadows, text, noise, backdrop blur and blend modes](docs/images/backend_test.png)
 
 ## Features

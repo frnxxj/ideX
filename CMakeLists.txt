@@ -110,6 +110,11 @@ if(IDEX_BUILD_TESTS)
     enable_testing()
 endif()
 
+# Optional development tool. Normal builds and consumers do not need Node.js.
+if(IDEX_FIGMA_INPUT)
+    add_subdirectory(tools/figma)
+endif()
+
 if(IDEX_BUILD_EXAMPLES)
     foreach(example demo backend_test dropin_dx11 dropin_dx12)
         if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/examples/${example}/CMakeLists.txt)

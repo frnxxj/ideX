@@ -1,0 +1,286 @@
+{
+  "document": {
+    "id": "1:0",
+    "type": "FRAME",
+    "x": 0,
+    "y": 0,
+    "width": 464,
+    "height": 400,
+    "layoutMode": "VERTICAL",
+    "paddingTop": 24,
+    "paddingRight": 24,
+    "paddingBottom": 24,
+    "paddingLeft": 24,
+    "fills": [
+      {
+        "type": "GRADIENT_LINEAR",
+        "gradientHandlePositions": [{"x": 0, "y": 0},{"x": 1, "y": 1},{"x": 0, "y": 1}],
+        "gradientStops": [
+          {"position": 0, "color": {"r": 0.0902, "g": 0.1686, "b": 0.2, "a": 1}},
+          {"position": 1, "color": {"r": 0.0627, "g": 0.0627, "b": 0.0941, "a": 1}}
+        ]
+      }
+    ],
+    "children": [
+      {
+        "id": "1:1",
+        "type": "FRAME",
+        "x": 24,
+        "y": 24,
+        "width": 416,
+        "height": 352,
+        "layoutMode": "VERTICAL",
+        "layoutSizingHorizontal": "FILL",
+        "paddingTop": 24,
+        "paddingRight": 24,
+        "paddingBottom": 24,
+        "paddingLeft": 24,
+        "itemSpacing": 20,
+        "layoutSizingVertical": "HUG",
+        "cornerRadius": 24,
+        "fills": [{"type": "SOLID", "color": {"r": 0.1059, "g": 0.1255, "b": 0.1686, "a": 1}}],
+        "strokes": [{"type": "SOLID", "color": {"r": 1, "g": 1, "b": 1, "a": 0.12}}],
+        "strokeAlign": "INSIDE",
+        "strokeWeight": 1,
+        "effects": [{"type": "DROP_SHADOW", "offset": {"x": 0, "y": 6}, "radius": 20, "spread": 0, "color": {"r": 0, "g": 0, "b": 0, "a": 0.32}}],
+        "children": [
+          {
+            "id": "2:0",
+            "type": "FRAME",
+            "x": 24,
+            "y": 24,
+            "width": 368,
+            "height": 48,
+            "layoutMode": "HORIZONTAL",
+            "counterAxisAlignItems": "CENTER",
+            "layoutSizingHorizontal": "FILL",
+            "itemSpacing": 14,
+            "children": [
+              {
+                "id": "2:1",
+                "type": "FRAME",
+                "x": 0,
+                "y": 2,
+                "width": 44,
+                "height": 44,
+                "layoutMode": "HORIZONTAL",
+                "counterAxisAlignItems": "CENTER",
+                "primaryAxisAlignItems": "CENTER",
+                "itemSpacing": 3,
+                "cornerRadius": 14,
+                "fills": [
+                  {
+                    "type": "GRADIENT_LINEAR",
+                    "gradientHandlePositions": [{"x": 0, "y": 0},{"x": 1, "y": 1},{"x": 0, "y": 1}],
+                    "gradientStops": [
+                      {"position": 0, "color": {"r": 0.6039, "g": 0.9608, "b": 0.8353, "a": 1}},
+                      {"position": 1, "color": {"r": 0.3216, "g": 0.7804, "b": 0.8118, "a": 1}}
+                    ]
+                  }
+                ],
+                "children": [
+                  {
+                    "id": "2:2",
+                    "type": "RECTANGLE",
+                    "x": 8.5,
+                    "y": 17,
+                    "width": 3,
+                    "height": 10,
+                    "cornerRadius": 1.5,
+                    "fills": [{"type": "SOLID", "color": {"r": 0.0706, "g": 0.1922, "b": 0.2275, "a": 1}}]
+                  },
+                  {
+                    "id": "2:3",
+                    "type": "RECTANGLE",
+                    "x": 14.5,
+                    "y": 12,
+                    "width": 3,
+                    "height": 20,
+                    "cornerRadius": 1.5,
+                    "fills": [{"type": "SOLID", "color": {"r": 0.0706, "g": 0.1922, "b": 0.2275, "a": 1}}]
+                  },
+                  {
+                    "id": "2:4",
+                    "type": "RECTANGLE",
+                    "x": 20.5,
+                    "y": 8,
+                    "width": 3,
+                    "height": 28,
+                    "cornerRadius": 1.5,
+                    "fills": [{"type": "SOLID", "color": {"r": 0.0706, "g": 0.1922, "b": 0.2275, "a": 1}}]
+                  },
+                  {
+                    "id": "2:5",
+                    "type": "RECTANGLE",
+                    "x": 26.5,
+                    "y": 14,
+                    "width": 3,
+                    "height": 16,
+                    "cornerRadius": 1.5,
+                    "fills": [{"type": "SOLID", "color": {"r": 0.0706, "g": 0.1922, "b": 0.2275, "a": 1}}]
+                  },
+                  {
+                    "id": "2:6",
+                    "type": "RECTANGLE",
+                    "x": 32.5,
+                    "y": 18,
+                    "width": 3,
+                    "height": 8,
+                    "cornerRadius": 1.5,
+                    "fills": [{"type": "SOLID", "color": {"r": 0.0706, "g": 0.1922, "b": 0.2275, "a": 1}}]
+                  }
+                ]
+              },
+              {
+                "id": "2:7",
+                "type": "FRAME",
+                "x": 58,
+                "y": 0,
+                "width": 310,
+                "height": 48,
+                "layoutMode": "VERTICAL",
+                "layoutSizingHorizontal": "FILL",
+                "itemSpacing": 2,
+                "children": [
+                  {
+                    "id": "2:8",
+                    "type": "TEXT",
+                    "x": 0,
+                    "y": 0,
+                    "width": 310,
+                    "height": 28,
+                    "characters": "Sound settings",
+                    "style": {"fontSize": 22, "lineHeightPx": 28},
+                    "fills": [{"type": "SOLID", "color": {"r": 0.9608, "g": 0.9725, "b": 1, "a": 1}}],
+                    "layoutSizingHorizontal": "FILL"
+                  },
+                  {
+                    "id": "2:9",
+                    "type": "TEXT",
+                    "x": 0,
+                    "y": 30,
+                    "width": 310,
+                    "height": 18,
+                    "characters": "Headphones  /  Studio profile",
+                    "style": {"fontSize": 13, "lineHeightPx": 18},
+                    "fills": [{"type": "SOLID", "color": {"r": 0.6549, "g": 0.6902, "b": 0.7569, "a": 1}}],
+                    "layoutSizingHorizontal": "FILL"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "3:0",
+            "type": "FRAME",
+            "x": 24,
+            "y": 92,
+            "width": 368,
+            "height": 60,
+            "layoutMode": "VERTICAL",
+            "layoutSizingHorizontal": "FILL",
+            "itemSpacing": 8,
+            "children": [
+              {
+                "id": "3:4",
+                "type": "FRAME",
+                "x": 0,
+                "y": 0,
+                "width": 368,
+                "height": 24,
+                "layoutMode": "HORIZONTAL",
+                "counterAxisAlignItems": "CENTER",
+                "layoutSizingHorizontal": "FILL",
+                "children": [
+                  {
+                    "id": "3:1",
+                    "type": "TEXT",
+                    "x": 0,
+                    "y": 0,
+                    "width": 316,
+                    "height": 24,
+                    "characters": "Output volume",
+                    "style": {"fontSize": 16, "lineHeightPx": 24},
+                    "fills": [{"type": "SOLID", "color": {"r": 0.9333, "g": 0.9451, "b": 0.9647, "a": 1}}],
+                    "layoutSizingHorizontal": "FILL"
+                  },
+                  {
+                    "id": "3:2",
+                    "type": "TEXT",
+                    "x": 316,
+                    "y": 0,
+                    "width": 52,
+                    "height": 24,
+                    "characters": "65%",
+                    "style": {"fontSize": 16, "lineHeightPx": 24, "textAlignHorizontal": "RIGHT"},
+                    "fills": [{"type": "SOLID", "color": {"r": 0.4863, "g": 0.9176, "b": 0.8196, "a": 1}}]
+                  }
+                ]
+              },
+              {"id": "3:3", "type": "INSTANCE", "x": 0, "y": 32, "width": 368, "height": 28, "layoutSizingHorizontal": "FILL"}
+            ]
+          },
+          {
+            "id": "4:0",
+            "type": "FRAME",
+            "x": 24,
+            "y": 172,
+            "width": 368,
+            "height": 38,
+            "layoutSizingHorizontal": "FILL",
+            "layoutMode": "HORIZONTAL",
+            "counterAxisAlignItems": "CENTER",
+            "primaryAxisAlignItems": "SPACE_BETWEEN",
+            "children": [
+              {
+                "id": "4:1",
+                "type": "TEXT",
+                "x": 0,
+                "y": 7,
+                "width": 280,
+                "height": 24,
+                "characters": "Spatial audio",
+                "style": {"fontSize": 16, "lineHeightPx": 24},
+                "fills": [{"type": "SOLID", "color": {"r": 0.9333, "g": 0.9451, "b": 0.9647, "a": 1}}]
+              },
+              {"id": "4:2", "type": "INSTANCE", "x": 328, "y": 6, "width": 40, "height": 26}
+            ]
+          },
+          {
+            "id": "5:0",
+            "type": "FRAME",
+            "x": 24,
+            "y": 230,
+            "width": 368,
+            "height": 38,
+            "layoutSizingHorizontal": "FILL",
+            "layoutMode": "HORIZONTAL",
+            "counterAxisAlignItems": "CENTER",
+            "primaryAxisAlignItems": "SPACE_BETWEEN",
+            "children": [
+              {
+                "id": "5:1",
+                "type": "TEXT",
+                "x": 0,
+                "y": 7,
+                "width": 280,
+                "height": 24,
+                "characters": "Noise reduction",
+                "style": {"fontSize": 16, "lineHeightPx": 24},
+                "fills": [{"type": "SOLID", "color": {"r": 0.9333, "g": 0.9451, "b": 0.9647, "a": 1}}]
+              },
+              {"id": "5:2", "type": "INSTANCE", "x": 328, "y": 6, "width": 40, "height": 26}
+            ]
+          },
+          {"id": "6:0", "type": "INSTANCE", "x": 24, "y": 288, "width": 368, "height": 40, "layoutSizingHorizontal": "FILL"}
+        ]
+      }
+    ]
+  },
+  "controls": {
+    "3:3": {"type": "Slider", "min": 0, "max": 100, "step": 1, "value": 65, "accessibleName": "Output volume"},
+    "4:2": {"type": "Toggle", "checked": true, "accessibleName": "Spatial audio"},
+    "5:2": {"type": "Toggle", "checked": false, "accessibleName": "Noise reduction"},
+    "6:0": {"type": "Button", "text": "Reset to defaults"}
+  }
+}
