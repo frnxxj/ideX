@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <iterator>
 #include <string_view>
+#include <unordered_map>
 
 #ifdef IDEX_PLATFORM_WIN32
 #include "ideX/platform/win32/Win32Fonts.h"
@@ -44,6 +45,18 @@ Widget* BuildFrame(ui::Context& ctx) {
     figma_ui::Configure(theme);
     ctx.SetTheme(theme);
     auto* frame = figma_ui::Build(ctx.Root());
+    if (!figma_ui::navigation.empty()) {
+        auto selected = std::make_shared<Button*>(nullptr);
+        for (const char* id : figma_ui::navigation) {
+            auto* link = frame->FindById<Button>(id);
+            if (!link) return nullptr;
+            link->onClick = [link, selected] { *selected = link; };
+            link->onPaint = [link, selected](DrawList& dl, const Rect& r) {
+                if (*selected == link)
+                    dl.FillRect({r.x, r.Bottom() - 2, r.w, 2}, link->GetTheme().accent);
+            };
+        }
+    }
     for (const auto& binding : figma_ui::bindings) {
         auto* target = frame->FindById(binding.target);
         if (auto* slider = frame->FindById<Slider>(binding.id)) {
@@ -82,11 +95,29 @@ bool HasValue(Widget* widget, std::string_view value) {
 
 bool RunActions(ui::Context& ctx, Widget* frame) {
     using figma_ui::Op;
+    std::unordered_map<Widget*, std::shared_ptr<unsigned>> clicks;
+    for (const auto& step : figma_ui::steps) {
+        if (step.op != Op::ExpectClicks) continue;
+        auto* button = frame->FindById<Button>(step.id);
+        if (!button) return false;
+        if (clicks.emplace(button, std::make_shared<unsigned>(0)).second) {
+            button->onClick = [previous = button->onClick, count = clicks.at(button)] {
+                ++*count;
+                if (previous) previous();
+            };
+        }
+    }
     for (const auto& step : figma_ui::steps) {
         auto* w = frame->FindById(step.id);
         if (!w) return false;
         const Vec2 p = w->Bounds().Center();
         switch (step.op) {
+        case Op::ExpectClicks:
+            if (std::to_string(*clicks.at(w)) != step.value) {
+                std::fprintf(stderr, "%s expected %s activations, got %u\n", step.id, step.value, *clicks.at(w));
+                return false;
+            }
+            break;
         case Op::Expect:
             if (!HasValue(w, step.value)) {
                 std::fprintf(stderr, "%s expected value '%s'\n", step.id, step.value);
@@ -167,6 +198,10 @@ int Check(float width, float scale, bool stress, bool strict) {
         std::fputs("Cannot load one or more mapped fonts\n", stderr);
         ++textErrors;
     }
+    if (!figma_ui::SkinsAvailable()) {
+        std::fputs("Cannot decode one or more layer skins\n", stderr);
+        ++errors;
+    }
     for (const auto& item : figma_ui::expected) {
         auto* w = frame->FindById(item.id);
         if (!w) {
@@ -202,9 +237,10 @@ int Check(float width, float scale, bool stress, bool strict) {
         }
         ++errors;
     }
-    const bool actions = stress || RunActions(ctx, frame);
+    const bool run = !stress || !figma_ui::navigation.empty();
+    const bool actions = !run || RunActions(ctx, frame);
     std::printf("Width %g @%gx, layout/asset errors %d, text errors %d, actions %s, PNG not checked\n",
-        width, scale, errors, textErrors, stress || figma_ui::steps.empty() ? "not tested" : actions ? "passed" : "failed");
+        width, scale, errors, textErrors, !run || figma_ui::steps.empty() ? "not tested" : actions ? "passed" : "failed");
     return !complete || errors || textErrors || !actions || (strict && figma_ui::issueCount) ? 1 : 0;
 }
 
@@ -230,7 +266,7 @@ int Snapshot(const std::string& path, bool afterActions) {
     dx11::Backend backend(device.Get(), dc.Get());
     if (!backend.IsValid()) return 3;
     Renderer renderer(backend);
-    return demo::SaveFrame(ctx, backend, renderer, path.c_str()) ? 0 : 3;
+    return demo::SaveFrame(ctx, backend, renderer, path.c_str(), figma_ui::transparent) ? 0 : 3;
 }
 
 bool ParseLimit(const std::string& arg, unsigned& result) {

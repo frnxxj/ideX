@@ -11,6 +11,11 @@ also covers building from a brief. Example request in Russian:
 
 ## Preview
 
+For an example captured through Figma MCP, see the
+[Auto Layout Playground navigation row](../tools/figma/tests/navigation/README.md).
+It includes the original measurements, per-layer exports, a 1× reference and
+tests for mouse, keyboard, text edits and resizing.
+
 Try the [sound settings fixture](../tools/figma/audio.json) from the repository root.
 It is an original example with local state. Node.js 18+ runs the optional
 generator and tests. No npm install, Figma account or network is needed for the sample.
@@ -78,7 +83,7 @@ Use `children` in source order and `characters` for text. For compact MCP data,
 normalize measured fields to this shape. Do not invent missing children.
 
 Prefer a separate trusted library. It can contain `controlDefaults`, `controls`,
-`fonts`, `images` and `preview`. Mappings may also appear next to `document` or
+`fonts`, `images`, `skins`, `compactRows` and `preview`. Control mappings may also appear next to `document` or
 `nodes`. The frame overrides library fields for the same key. Keys in
 `controlDefaults` match `INSTANCE.componentId`. Keys in `controls` match individual
 node IDs and override defaults. This fragment illustrates the two maps.
@@ -136,6 +141,26 @@ and `"images":{"imageRef-or-node-id":"assets/photo.png"}`. Assets must remain
 readable on the preview machine. Design JSON cannot specify local asset paths.
 A missing file aborts generation. Invalid font and image data fail the preview.
 
+### Optional layer exports
+
+Use `skins` only in a trusted sidecar. Map an artwork ID or a text node mapped
+to a plain Button to a base64 PNG of its exact 1× size. The generator embeds
+those bytes in the header. Each caption keeps a native button and accessible text.
+Changing its text or adding an icon switches to native measurement and drawing.
+Re-export when fonts, backing colors or artwork change. Prefer native text
+for localization or multiple scales. The report lists every cached layer.
+
+For a solid frame with a uniform radius and inside stroke, the entry is
+`{"corners":"<base64 PNG>"}`. Supply a square sample with no children and
+side `2 * (ceil(radius + strokeWidth) + 1)`. Only its four corners are used.
+The [sample exporter](../tools/figma/tests/navigation/export.js) shows both cases.
+Keep the complete reference image separate from the mapping.
+
+`compactRows` is an array of horizontal frame IDs with fixed or intrinsic items.
+When the row is narrow, ideX reduces horizontal padding and gaps proportionally.
+It cannot shrink below the sum of the item widths. Set the root width to
+`Length::Fill()` in a resizable host.
+
 ### Actions and preview appearance
 
 The [audio example](../tools/figma/audio.json) demonstrates binding a slider
@@ -145,6 +170,9 @@ for `accent`, `background`, `track` and `text`, plus numeric `radius`.
 `preview.actions` is an ordered list of steps. For example, test a switch using
 `[{"op":"click","id":"2:4"},{"op":"expect","id":"2:4","value":false}]`.
 Other operations are `hover`, `press`, `release`, `focus`, `space` and `enter`.
+Use `{"op":"expectClicks","id":"1:6","value":3}` to check actual button
+callbacks since the start of the scenario. `preview.navigation` lists the
+buttons that share a selection underline in the preview. Host code owns routing.
 Expectations compare text, boolean state, slider value or a combo index.
 Use `--after-actions out/state.png` for the final state. A frame's `preview`
 object replaces the library scenario. Missing steps are reported as untested.
@@ -258,11 +286,14 @@ row->contextMenu = menu;
    Default limits are zero. With pre-agreed limits append `delta pixels`,
    e.g. `2 10` allows at most ten pixels with any channel differing by more
    than two. A mismatch returns 1, invalid inputs return 2. Comparing two local
-   renders proves repeatability only. The preview uses an opaque theme backdrop.
+   renders proves repeatability only. Set `preview.transparent` to `true` for
+   a transparent PNG. The default uses the opaque theme backdrop.
 5. **Interaction and resizing.** Check mouse, keyboard, disabled states, Tab order,
    Escape and popup dismissal in the actual host. `--responsive` uses 80% and 125%
    widths at 1×, 1.5× and 2×, stretches the root and appends long text to labels.
    It flags collapsed children, parent overflow, text problems and blocked controls.
+   Rows with `preview.navigation` also replay their actions at every size.
+   Test translated button captions separately.
    Record geometry, pixels, text, controls and resizing as separate results.
    Run `node --test tools/figma/convert.test.mjs` after generator changes.
 

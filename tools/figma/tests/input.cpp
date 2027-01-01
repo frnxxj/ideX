@@ -5,6 +5,9 @@
 #include "ideX/platform/win32/Win32Fonts.h"
 #endif
 
+#ifdef IDEX_TEST_NAVIGATION
+bool CheckNavigation();
+#endif
 bool CheckVariants(ideX::ui::Widget* parent);
 
 #define VERIFY(expr) do { if (!(expr)) { std::fprintf(stderr, "Failed: %s\n", #expr); return 1; } } while (false)
@@ -86,6 +89,9 @@ int main() {
     click({273, 206});
     VERIFY(toggle->IsOn());
     VERIFY(CheckVariants(ctx.Root()));
+#ifdef IDEX_TEST_NAVIGATION
+    VERIFY(CheckNavigation());
+#endif
     std::puts("Menu, variants, clipping, labels, button and switch passed");
     return 0;
 }

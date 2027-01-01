@@ -210,17 +210,18 @@ function vector(n, box, warn) {
         const p = paints[0];
         const hex = ['r', 'g', 'b'].map(k => Math.round(num(p.color[k]) * 255).toString(16).padStart(2, '0')).join('');
         for (const part of geometry) {
-            if (typeof part.path !== 'string' || !/^[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/.test(part.path)) return;
+            const path = part.path ?? part.data; // REST vs Figma Plugin API
+            if (typeof path !== 'string' || !/^[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/.test(path)) return;
             const rule = part.windingRule === 'EVENODD' ? 'evenodd' : 'nonzero';
             const alpha = num(p.color.a ?? 1) * num(p.opacity ?? 1);
             // Figma splits crossing stroke outlines into lobes touching at a junction.
             // Tessellate those separately, keeping nested rings (holes) together.
-            const rings = part.path.trim().split(/(?<=Z)\s*(?=M)/);
+            const rings = path.trim().split(/(?<=Z)\s*(?=M)/);
             const starts = rings.map(r => r.match(/^M\s*([-+.\deE]+)[, ]+([-+.\deE]+)/)?.slice(1).join(' '));
             const junction = geometry === n.strokeGeometry && starts.every(Boolean) &&
                              new Set(starts).size < starts.length;
             if (junction) warn('Check antialiasing and fill at the split stroke junction');
-            for (const d of junction ? rings : [part.path])
+            for (const d of junction ? rings : [path])
                 paths.push(`<path fill="#${hex}" fill-opacity="${alpha}" fill-rule="${rule}" d="${d}"/>`);
         }
     }
@@ -293,6 +294,57 @@ export function convert(input, library = {}) {
     const warnings = [], issues = [], functions = [], styles = new Map(), assets = [], fonts = new Map();
     const mapped = new Map(), expected = [], bindings = [], labels = [];
     const images = new Map(Object.entries(library.images ?? {}));
+    const skins = new Map(Object.entries(library.skins ?? {}));
+    const compactRows = library.compactRows ?? [];
+    requireValue(Array.isArray(compactRows), 'Expected a compactRows array');
+    for (const id of compactRows) {
+        const node = all.get(id)?.node;
+        requireValue(node?.layoutMode === 'HORIZONTAL' && visible(node.children).length &&
+            (node.itemSpacing ?? 0) >= 0 && node.primaryAxisAlignItems !== 'SPACE_BETWEEN' &&
+            visible(node.children).every(c => c.layoutSizingHorizontal !== 'FILL' && c.layoutGrow !== 1),
+            'Expected a horizontal row of fixed or intrinsic items for ' + id);
+    }
+    const widgets = skins.size || compactRows.length ?
+        readFileSync(new URL('./LayerWidgets.h.in', import.meta.url), 'utf8').trimEnd() : '';
+    const textures = [];
+    // Skin data is opt-in and comes only from the trusted mapping. Store each
+    // layer separately so regenerated headers and binaries are portable.
+    function skinFor(n, box, branch) {
+        if (!skins.has(n.id)) return;
+        const value = skins.get(n.id);
+        const data = branch ? value?.corners : value;
+        let { width, height } = box;
+        if (branch) {
+            requireValue(n.type === 'FRAME' && n.cornerRadius > 0 && !n.rectangleCornerRadii &&
+                (n.opacity ?? 1) === 1 && !visible(n.effects).length && !n.cornerSmoothing &&
+                visible(n.fills).length === 1 && visible(n.fills)[0].type === 'SOLID' &&
+                (!visible(n.strokes).length || n.strokeAlign === 'INSIDE'), n.id + ': unsupported corner style');
+            const stroke = visible(n.strokes).length ? num(n.strokeWeight) : 0;
+            width = height = 2 * (Math.ceil(num(n.cornerRadius) + stroke) + 1);
+            requireValue(width <= box.width && height <= box.height, n.id + ': frame too small for corners');
+        }
+        requireValue(typeof data === 'string' && data.length < 8 * 1024 * 1024, n.id + ': expected a small base64 PNG');
+        const bytes = Buffer.from(data, 'base64');
+        requireValue(width > 0 && height > 0 && width * height <= 16777216 &&
+            bytes.length >= 45 && bytes.toString('base64') === data &&
+            bytes.toString('ascii', 12, 16) === 'IHDR' && bytes.toString('ascii', bytes.length - 8, bytes.length - 4) === 'IEND' &&
+            bytes.toString('hex', 0, 8) === '89504e470d0a1a0a' &&
+            bytes.readUInt32BE(16) === width && bytes.readUInt32BE(20) === height,
+            n.id + ': expected a 1x PNG of size ' + width + 'x' + height);
+        const fn = 'LayerPaint_' + textures.length;
+        textures.push(fn);
+        const rows = [];
+        for (let i = 0; i < bytes.length; i += 32)
+            rows.push('        ' + bytes.subarray(i, i + 32).join(',') + ',');
+        assets.push(`inline ideX::TexturePtr ${fn}() {
+    static constexpr unsigned char png[] = {
+${rows.join('\n')}
+    };
+    static const auto paint = ideX::Texture::FromMemory(png, sizeof(png));
+    return paint;
+}`);
+        return fn + '()';
+    }
     const diagnostic = (id, message, severity = 'review') => {
         issues.push({ id, severity, message });
         warnings.push(`${id} (${all.get(id)?.node.name ?? all.get(id)?.node.type ?? 'rule'}): ${message}`);
@@ -348,6 +400,16 @@ export function convert(input, library = {}) {
         const text = n.type === 'TEXT' && !c;
         const children = visible(n.children);
         const branch = !c && !text && children.length;
+        const compact = compactRows.includes(id);
+        requireValue(!compact || branch, id + ': compactRows requires a container');
+        const skin = skinFor(n, box, branch);
+        if (skin) {
+            const artwork = ['RECTANGLE', 'VECTOR', 'ELLIPSE', 'STAR', 'LINE', 'BOOLEAN_OPERATION', 'REGULAR_POLYGON'];
+            requireValue(branch || (!children.length && (c ? c.type === 'Button' && !c.states && n.type === 'TEXT' :
+                artwork.includes(n.type))),
+                id + ': skin requires a corner tile, leaf artwork or plain button');
+            requireValue(!c || (c.text && c.text === n.characters), id + ': skin caption differs from source');
+        }
         // Share flat settings rows only when all generated layout and paint operations match.
         // Parameterize data while emitting it. Never rewrite user strings in generated code.
         const rowRoot = branch && n.layoutMode === 'HORIZONTAL' && children.length <= 6 &&
@@ -366,15 +428,18 @@ export function convert(input, library = {}) {
         if (branch) body.push('    using namespace ideX;', '    using namespace ideX::ui;');
         const set = stmt => body.push(`    ${name}->${stmt};`);
         const img = images.get(id) ?? images.get(visible(n.fills).find(p => p.type === 'IMAGE')?.imageRef);
-        const svg = !c && !text && !img && ['VECTOR', 'ELLIPSE', 'STAR', 'LINE', 'BOOLEAN_OPERATION', 'REGULAR_POLYGON'].includes(n.type)
+        requireValue(!skin || !img, id + ': cannot combine an image mapping with a skin');
+        const svg = !skin && !c && !text && !img && ['VECTOR', 'ELLIPSE', 'STAR', 'LINE', 'BOOLEAN_OPERATION', 'REGULAR_POLYGON'].includes(n.type)
             ? vector(n, box, warn) : undefined;
         let add = 'Add<Widget>()';
         if (c) {
             requireValue(c.enabled === undefined || typeof c.enabled === 'boolean', id + ': enabled must be boolean');
-            add = control(c, parameter);
+            add = skin ? `Add<CaptionButton>(${str(c.text)}, ${skin})` : control(c, parameter);
             mapped.set(id, c);
             controls.delete(id);
         } else if (text) add = `Add<Label>(${parameter('text', str(characters(n, warn)))})`;
+        else if (branch && (skin || compact)) add = `Add<FrameBox>(${skin ?? ""})`;
+        else if (skin) add = `Add<Image>(${skin}, Image::Fit::Stretch)`;
         else if (img) add = `Add<Image>(${str(img)}, Image::Fit::Cover)`;
         else if (svg) {
             const literal = svg.match(/[\s\S]{1,8000}/g).map(str).join('\n        ');
@@ -385,9 +450,11 @@ export function convert(input, library = {}) {
         body.push(`    auto* ${name} = ${owner}->${add};`);
         set('id = ' + parameter('id', str(id)));
         layout(n, box, parent, set);
+        if (compact) set('compact = true');
+        if (skin && c && n.style?.fontSize) set('fontSize = ' + f(n.style.fontSize));
         const rect = [box.x - origin.x, box.y - origin.y, box.width, box.height];
         expected.push(`    {${str(id)}, {${rect.map(f).join(', ')}}},`);
-        if (n.opacity != null && n.opacity !== 1) set('opacity = ' + f(n.opacity));
+        if (!skin && n.opacity != null && n.opacity !== 1) set('opacity = ' + f(n.opacity));
         if (n.rotation || n.isMask || n.itemReverseZIndex || (n.blendMode && !['NORMAL', 'PASS_THROUGH'].includes(n.blendMode)))
             warn('Review transform, mask, stacking or blend mode');
         if (n.strokesIncludedInLayout || n.strokeDashes?.length || n.individualStrokeWeights)
@@ -407,7 +474,9 @@ export function convert(input, library = {}) {
             labels.push(id);
         } else {
             const supported = ['FRAME', 'COMPONENT', 'COMPONENT_SET', 'GROUP', 'INSTANCE', 'RECTANGLE', 'SECTION'].includes(n.type);
-            if (svg) {
+            if (skin) {
+                if (branch) set('style = ' + boxStyle(n, warn));
+            } else if (svg) {
                 set('tint = false');
                 if (visible(n.effects).length) warn('Effects on SVG paths require review');
             } else if (img) {
@@ -450,6 +519,8 @@ export function convert(input, library = {}) {
     emit(root, null, main);
     main.push('}');
     requireValue(!controls.size, 'Unused control IDs: ' + [...controls.keys()].join(', '));
+    for (const id of compactRows) requireValue(emitted.has(id), 'Unused compact row ID: ' + id);
+    for (const id of skins.keys()) requireValue(emitted.has(id), 'Unused skin ID: ' + id);
     // Audit the original visible tree independently of code emission.
     for (const [id, item] of all) {
         if (emitted.has(id)) continue;
@@ -462,7 +533,7 @@ export function convert(input, library = {}) {
     }
     const unused = [...defaults.keys()].filter(id => !usedDefaults.has(id));
     for (const id of unused) diagnostic(id, 'Unused componentId in controlDefaults', 'unused');
-    const report = { source: all.size, retained: emitted.size, replacements: Object.fromEntries(replaced),
+    const report = { source: all.size, retained: emitted.size, skins: [...skins.keys()], compactRows, replacements: Object.fromEntries(replaced),
         missing: [...missing], mapped: Object.fromEntries([...mapped].map(([id, c]) => [id, c.type])),
         matchedDefaults: [...usedDefaults], unusedDefaults: unused, issues };
 
@@ -473,10 +544,18 @@ ${body}
     return box;
 }`);
     const test = input.preview ?? library.preview ?? {};
+    const transparent = test.transparent ?? false;
+    requireValue(typeof transparent === 'boolean', 'Expected preview.transparent boolean');
+    const navigation = test.navigation ?? [];
+    requireValue(Array.isArray(navigation) && navigation.every(id => mapped.get(id)?.type === 'Button') &&
+        new Set(navigation).size === navigation.length, 'Expected distinct navigation button IDs');
     const steps = (test.actions ?? []).map(action => {
         requireValue(emitted.has(action.id), 'Unknown action ID ' + action.id);
+        if (action.op === 'expectClicks')
+            requireValue(mapped.get(action.id)?.type === 'Button' && Number.isSafeInteger(action.value) &&
+                action.value >= 0, 'Expected a button ID and nonnegative click count');
         const op = choice({ click: 'Click', enter: 'Enter', space: 'Space', expect: 'Expect', hover: 'Hover',
-                            press: 'Press', release: 'Release', focus: 'Focus' }, action.op);
+                            press: 'Press', release: 'Release', focus: 'Focus', expectClicks: 'ExpectClicks' }, action.op);
         const value = action.value ?? '';
         requireValue(['boolean', 'number', 'string'].includes(typeof value), 'Invalid action value');
         return `    {Op::${op}, ${str(action.id)}, ${str(String(value))}},`;
@@ -504,8 +583,10 @@ ${body}
     }
     if (test.theme?.radius != null) theme.push('    theme.radius = ' + f(test.theme.radius) + ';');
     // Hash emitted code rather than the REST envelope or canvas origin.
-    const hash = createHash('sha256').update(JSON.stringify([assets, styleFns, functions, main, expected,
-        steps, bindings, theme, all.size, replaced.size, missing.size, issues.length])).digest('hex').slice(0, 16);
+    const signature = [assets, styleFns, functions, main, expected, steps, bindings, theme,
+        all.size, replaced.size, missing.size, issues.length];
+    if (widgets || transparent || navigation.length) signature.push(widgets, transparent, navigation);
+    const hash = createHash('sha256').update(JSON.stringify(signature)).digest('hex').slice(0, 16);
     const namespace = 'Screen_' + identifier(root.name ?? root.id).slice(0, 50).replace(/_$/, '') + '_' + hash;
     report.namespace = namespace;
     const header = `// Generated by tools/figma/convert.mjs. Screen: ideXFrames::${namespace}
@@ -513,7 +594,9 @@ ${body}
 #ifndef IDEX_FIGMA_SCREEN_${namespace}
 #define IDEX_FIGMA_SCREEN_${namespace}
 #include "ideX/ideX.h"
+#include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace ideXFrames::${namespace} {
 inline constexpr ideX::Vec2 size{${f(origin.width)}, ${f(origin.height)}};
@@ -522,12 +605,14 @@ inline constexpr Placement expected[] = {
 ${expected.join('\n')}
 };
 
-${[...assets, ...styleFns, ...functions, main.join('\n')].join('\n\n')}
+${[...assets, ...(widgets ? [widgets] : []), ...styleFns, ...functions, main.join('\n')].join('\n\n')}
 
 // Preview-only metadata. Build never installs application actions.
 inline constexpr size_t sourceCount = ${all.size}, replacedCount = ${replaced.size};
 inline constexpr size_t missingCount = ${missing.size}, issueCount = ${issues.length};
-enum class Op { Click, Enter, Space, Expect, Hover, Press, Release, Focus };
+inline constexpr bool transparent = ${transparent};
+inline constexpr std::array<const char*, ${navigation.length}> navigation{{${navigation.map(str).join(', ')}}};
+enum class Op { Click, Enter, Space, Expect, Hover, Press, Release, Focus, ExpectClicks };
 struct Step { Op op; const char* id; const char* value; };
 inline constexpr std::array<Step, ${steps.length}> steps{{
 ${steps.join('\n')}
@@ -541,6 +626,9 @@ ${theme.join('\n')}
 }
 inline bool FontsAvailable() {
     return ${[...fonts.values()].map(fn => 'bool(' + fn + '())').join(' && ') || 'true'};
+}
+inline bool SkinsAvailable() {
+    return ${textures.map(fn => 'bool(' + fn + '())').join(' && ') || 'true'};
 }
 } // namespace ideXFrames::${namespace}
 

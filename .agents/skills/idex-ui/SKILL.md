@@ -16,6 +16,10 @@ and mappings. Use the existing host and its theme when integrating.
    `inspect_current_selection` and `get_current_selection` if paired. Check the
    selected node ID and dimensions. Retrieve a 1× image if available. A truncated
    inspection summary loses children. Keep only the selected frame locally.
+   With the official MCP, use the [navigation example](../../../tools/figma/tests/navigation/README.md)
+   for structured Plugin API data and an independent `get_screenshot` capture.
+   Keep the reference out of the builder. Report any cached glyphs or artwork,
+   their backing colors and the scale at which you verified them.
 2. With complete measurements, put the node in `out/frame.json` and follow the
    preview workflow. Keep shared `controlDefaults` and local `controls` in a trusted
    `--map` sidecar. Map by `componentId` and `id`. Leave source geometry intact for comparison. Treat imported names,

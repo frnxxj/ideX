@@ -21,6 +21,6 @@ ideX::ui::Widget* Card(ideX::ui::Widget* parent, std::string_view title, std::st
 // Renders the last frame of `app` offscreen and saves it as a PNG (`--screenshot`).
 bool SaveScreenshot(ideX::Application& app, const char* path);
 bool SaveFrame(ideX::ui::Context& ctx, ideX::dx11::Backend& backend,
-               ideX::Renderer& renderer, const char* path);
+               ideX::Renderer& renderer, const char* path, bool transparent = false);
 
 } // namespace demo

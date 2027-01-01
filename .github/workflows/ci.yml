@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: cmake -S . -B build -A x64 -DIDEX_BUILD_EXAMPLES=OFF -DIDEX_BUILD_TESTS=ON -DIDEX_FIGMA_INPUT=tools/figma/audio.json
+      - run: cmake -S . -B build -A x64 -DIDEX_BUILD_EXAMPLES=OFF -DIDEX_BUILD_TESTS=ON "-DIDEX_FIGMA_INPUT=tools/figma/audio.json"
       - run: cmake --build build --config Release --target ideX_figma ideX_figma_tests --parallel
       - run: ctest --test-dir build -C Release -R "^ideX_figma_" --output-on-failure --no-tests=error
 
