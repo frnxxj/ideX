@@ -44,6 +44,8 @@ Vec2 Label::OnMeasure(Vec2 available) {
     if (!resolved) return {0.0f, sp.lineHeight.Resolve(size, size * 1.3f)};
     layout_.Update(resolved, size, text, wrap ? available.x : 0.0f, sp);
     Vec2 s = layout_.Extent();
+    if (maxLines && layout_.Lines().size() > maxLines)
+        s.y = layout_.Lines()[maxLines - 1].top + layout_.LineHeight();
     if (ellipsis && available.x < s.x) s.x = available.x;
     return s;
 }
@@ -66,6 +68,7 @@ void Label::OnPaint(DrawList& dl) {
     o.valign = valign;
     o.wrap = wrap;
     o.ellipsis = ellipsis;
+    o.maxLines = maxLines;
     dl.Text(layout_, box, color_.Value(), o);
 }
 

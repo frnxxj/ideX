@@ -101,18 +101,22 @@ void DrawList::Reset(float pixelScale) {
 }
 
 void DrawList::PushClipRect(const Rect& r, float radius, bool intersect) {
+    PushClipCorners(r, CornerRadii(radius), intersect);
+}
+
+void DrawList::PushClipCorners(const Rect& r, CornerRadii radii, bool intersect) {
     const Transform2D& t = transformStack_.back();
     Rect dev = t.ApplyBounds(r) * pixelScale_;
-    float rad = std::max(0.0f, radius) * t.AverageScale() * pixelScale_;
+    CornerRadii rad = radii * (t.AverageScale() * pixelScale_);
     if (intersect) {
         const ClipState& parent = clipStack_.back();
         Rect clipped = dev.Intersect(parent.devRect);
         // Only one rounded clip is evaluated per primitive: keep the parent's rounding when the new
         // rect does not cut into it (e.g. a full-size child of a rounded panel).
-        if (rad <= 0.0f && parent.radius > 0.0f && clipped == parent.devRect) rad = parent.radius;
+        if (rad.IsZero() && clipped == parent.devRect) rad = parent.radii;
         dev = clipped;
     }
-    clipStack_.push_back({dev, rad});
+    clipStack_.push_back({dev, rad.Fitted(dev.w, dev.h)});
 }
 
 void DrawList::PopClipRect() {
@@ -199,8 +203,18 @@ GpuPrim& DrawList::NewPrim(PrimType type, u32 flags, u32& index) {
     std::memset(&g, 0, sizeof(GpuPrim));
     const ClipState& clip = clipStack_.back();
     Set4(g.clip, clip.devRect.x, clip.devRect.y, clip.devRect.Right(), clip.devRect.Bottom());
-    g.clipParams[0] = clip.radius;
-    if (clip.radius > 0.0f) flags |= kPrimFlagClipRounded;
+    // Keep the 176-byte primitive ABI. Uniform radii use the original float.
+    const auto& r = clip.radii;
+    const float largest = r.Max();
+    g.clipParams[0] = largest;
+    if (largest > 0.0f) {
+        flags |= kPrimFlagClipRounded;
+        if (!r.IsUniform()) {
+            auto pack = [largest](float v) { return u32(v / largest * 255.0f + 0.5f); };
+            g.info[3] = pack(r.topLeft) | (pack(r.topRight) << 8) |
+                        (pack(r.bottomRight) << 16) | (pack(r.bottomLeft) << 24);
+        }
+    }
     g.info[0] = u32(type) | (flags << 8);
     g.info[1] = u32(PaintType::Solid);
     return g;
@@ -753,6 +767,13 @@ void DrawList::DrawLayout(const TextLayout& layout, const Rect& box, const Paint
             }
         } else {
             ellipsisFrom = 0;
+        }
+    }
+    if (boxed && options.maxLines && lineCount > options.maxLines) {
+        lineCount = options.maxLines;
+        if (options.ellipsis) {
+            forceLastEllipsis = true;
+            ellipsisFrom = std::min(ellipsisFrom, lineCount - 1);
         }
     }
     Scratch& s = GetScratch();

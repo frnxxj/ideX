@@ -86,7 +86,8 @@ struct GpuPrim {
     float paintY[4];     // gradient transform row 1 (b, d, ty), w: gradient LUT v coordinate
     float extra[4];      // shadow: second rect center.xy, halfSize.xy
     float extraRadii[4]; // shadow: second rect corner radii
-    u32 info[4];         // x: PrimType | flags << 8, y: PaintType, z: gradient index, w: reserved
+    u32 info[4];         // x: PrimType | flags << 8, y: PaintType, z: gradient index
+                         // w: clip radii TL/TR/BR/BL as UNORM8 x clipParams.x, LSB first (0 = uniform)
 };
 #pragma pack(pop)
 static_assert(sizeof(DrawVertex) == 32);

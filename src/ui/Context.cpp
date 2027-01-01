@@ -1057,7 +1057,10 @@ void Context::PaintRecursive(DrawList& dl, Widget* w) {
         if (w->onPaint) w->onPaint(dl, w->bounds_);
     }
     if (!w->children_.empty()) {
-        if (w->clipChildren) dl.PushClipRect(w->ChildClipRect(), w->ChildClipRadius());
+        if (w->clipChildren) {
+            if (w->style.radius.IsUniform()) dl.PushClipRect(w->ChildClipRect(), w->ChildClipRadius());
+            else dl.PushClipCorners(w->ChildClipRect(), w->style.radius);
+        }
         for (size_t i = 0; i < w->children_.size(); ++i) PaintRecursive(dl, w->children_[i].get());
         if (w->clipChildren) dl.PopClipRect();
     }

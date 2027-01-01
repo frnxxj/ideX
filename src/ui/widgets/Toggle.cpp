@@ -41,24 +41,27 @@ void Toggle::OnPaint(DrawList& dl) {
     Widget::OnPaint(dl);
     const Theme& t = GetTheme();
     Rect content = ContentRect();
-    Rect track{content.x, content.y + (content.h - kToggleTrackH) * 0.5f, kTrackW, kToggleTrackH};
+    const float scale = std::min({1.0f, content.w / kTrackW, content.h / kToggleTrackH});
+    if (scale <= 0.0f) return;
+    const float height = kToggleTrackH * scale, inset = kInset * scale;
+    Rect track{content.x, content.y + (content.h - height) * 0.5f, kTrackW * scale, height};
     float alpha = state_.Alpha();
     if (alpha < 1.0f) dl.PushOpacity(alpha);
 
     float p = pos_.Value();
     float on = Saturate(p);
     float hover = state_.hover.Value();
-    CornerRadii pill(kToggleTrackH * 0.5f);
+    CornerRadii pill(height * 0.5f);
     Color trackColor = Color::Mix(t.track, t.accent, on);
     if (hover > 0.0f) trackColor = Color::Mix(trackColor, on > 0.5f ? t.accentHover : t.controlHover, hover * 0.6f);
     dl.FillRect(track, trackColor, pill);
     dl.Shadow(track, pill, {{0.0f, 1.0f}, 3.0f, 0.0f, Color::Black(0.25f * (1.0f - on)), true, true});
 
     // Knob: stretches towards the travel direction while pressed.
-    float knobH = kToggleTrackH - kInset * 2.0f;
-    float knobW = knobH + 6.0f * stretch_.Value();
-    float travel = kTrackW - kInset * 2.0f - knobW;
-    Rect knob{track.x + kInset + travel * p, track.y + kInset, knobW, knobH};
+    float knobH = height - inset * 2.0f;
+    float knobW = knobH + 6.0f * scale * Saturate(stretch_.Value());
+    float travel = track.w - inset * 2.0f - knobW;
+    Rect knob{track.x + inset + travel * on, track.y + inset, knobW, knobH};
     dl.Shadow(knob, CornerRadii(knobH * 0.5f), {{0.0f, 1.5f}, 4.0f, 0.0f, Color::Black(0.30f)});
     dl.FillRect(knob, Colors::White, CornerRadii(knobH * 0.5f));
     DrawFocusRing(dl, track, pill, t, state_.focus.Value());

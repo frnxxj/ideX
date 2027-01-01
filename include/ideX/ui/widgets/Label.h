@@ -26,6 +26,7 @@ public:
     TextVAlign valign = TextVAlign::Center;
     bool wrap = false;
     bool ellipsis = false;
+    size_t maxLines = 0;  // 0 = no explicit limit
 
     // Line height, letter spacing, paragraph spacing. nullopt = Theme::textSpacing.
     std::optional<TextSpacing> spacing;

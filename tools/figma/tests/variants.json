@@ -1,0 +1,18 @@
+{
+  "document": {
+    "type": "COMPONENT_SET", "id": "set:1", "name": "Status",
+    "absoluteBoundingBox": { "x": -500, "y": 120, "width": 320, "height": 96 },
+    "children": [
+      {
+        "type": "COMPONENT", "id": "state:1", "name": "State=On",
+        "absoluteBoundingBox": { "x": -480, "y": 140, "width": 130, "height": 56 },
+        "fills": [{ "type": "SOLID", "color": { "r": 0.1, "g": 0.9, "b": 0.2, "a": 1 } }]
+      },
+      {
+        "type": "COMPONENT", "id": "state:2", "name": "State=Off",
+        "absoluteBoundingBox": { "x": -330, "y": 140, "width": 130, "height": 56 },
+        "fills": [{ "type": "SOLID", "color": { "r": 0.9, "g": 0.1, "b": 0.2, "a": 1 } }]
+      }
+    ]
+  }
+}
