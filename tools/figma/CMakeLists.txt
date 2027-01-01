@@ -17,17 +17,22 @@ add_custom_command(OUTPUT "${header}" "${report}"
     COMMAND "${IDEX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/convert.mjs"
             "${CMAKE_CURRENT_BINARY_DIR}/Frame.json" "${header}" --report "${report}" ${options}
     DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/Frame.json" "${CMAKE_CURRENT_BINARY_DIR}/options.txt"
-            ${mapping} convert.mjs
+            ${mapping} convert.mjs LayerWidgets.h.in
     VERBATIM)
-add_executable(ideX_figma preview.cpp "${header}")
-target_include_directories(ideX_figma PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(ideX_figma PRIVATE ideX)
-if(MSVC)
-    target_compile_options(ideX_figma PRIVATE /W4 /permissive- /utf-8)
-endif()
-if(IDEX_PLATFORM_WIN32 AND IDEX_BACKEND_DX11)
-    target_sources(ideX_figma PRIVATE ../../examples/demo/Screenshot.cpp)
-endif()
+function(idex_figma_preview target generated_header)
+    set(src "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    get_filename_component(dir "${generated_header}" DIRECTORY)
+    add_executable(${target} "${src}/preview.cpp" "${generated_header}")
+    target_include_directories(${target} PRIVATE "${dir}")
+    target_link_libraries(${target} PRIVATE ideX)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    if(IDEX_PLATFORM_WIN32 AND IDEX_BACKEND_DX11)
+        target_sources(${target} PRIVATE "${src}/../../examples/demo/Screenshot.cpp")
+    endif()
+endfunction()
+idex_figma_preview(ideX_figma "${header}")
 if(IDEX_BUILD_TESTS)
     add_subdirectory(tests)
     add_test(NAME ideX_figma_layout COMMAND ideX_figma --check)

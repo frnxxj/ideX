@@ -20,7 +20,7 @@ using Microsoft::WRL::ComPtr;
 namespace demo {
 namespace {
 
-bool SavePngBgra(const wchar_t* path, int w, int h, const unsigned char* bgra, UINT pitch) {
+bool SavePngBgra(const wchar_t* path, int w, int h, const unsigned char* bgra, UINT pitch, bool transparent) {
     ComPtr<IWICImagingFactory> factory;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
         return false;
@@ -37,10 +37,13 @@ bool SavePngBgra(const wchar_t* path, int w, int h, const unsigned char* bgra, U
         for (int x = 0; x < w; ++x) {
             const unsigned char* s = bgra + size_t(y) * pitch + size_t(x) * 4;
             unsigned char* d = &pixels[(size_t(y) * size_t(w) + size_t(x)) * 4];
-            d[0] = s[0];
-            d[1] = s[1];
-            d[2] = s[2];
-            d[3] = 255;
+            // DX11 blends premultiplied samples. WIC expects straight BGRA for PNG.
+            const unsigned a = transparent ? s[3] : 255;
+            for (int c = 0; c < 3; ++c) {
+                const unsigned value = a ? (unsigned(s[c]) * 255 + a / 2) / a : 0;
+                d[c] = static_cast<unsigned char>(value > 255 ? 255 : value);
+            }
+            d[3] = static_cast<unsigned char>(a);
         }
     WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
     frame->SetSize((UINT)w, (UINT)h);
@@ -52,7 +55,7 @@ bool SavePngBgra(const wchar_t* path, int w, int h, const unsigned char* bgra, U
 } // namespace
 
 bool SaveFrame(ideX::ui::Context& ctx, ideX::dx11::Backend& backend,
-               ideX::Renderer& renderer, const char* path) {
+               ideX::Renderer& renderer, const char* path, bool transparent) {
     using namespace ideX;
     const float scale = ctx.PixelScale();
     const int w = (int)(ctx.ViewportSize().x * scale + 0.5f), h = (int)(ctx.ViewportSize().y * scale + 0.5f);
@@ -75,7 +78,7 @@ bool SaveFrame(ideX::ui::Context& ctx, ideX::dx11::Backend& backend,
     // The lists still hold the last rendered frame (they are cleared by the next Update()).
     const DrawList* lists[] = {&ctx.BackgroundDrawList(), &ctx.Render(), &ctx.ForegroundDrawList()};
     backend.SetRenderTarget(rtv.Get(), w, h);
-    renderer.Render(lists, w, h, scale, ctx.GetTheme().background);
+    renderer.Render(lists, w, h, scale, transparent ? Colors::Transparent : ctx.GetTheme().background);
 
     td.Usage = D3D11_USAGE_STAGING;
     td.BindFlags = 0;
@@ -89,7 +92,7 @@ bool SaveFrame(ideX::ui::Context& ctx, ideX::dx11::Backend& backend,
     const int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
     std::wstring wpath(size_t(n > 0 ? n : 1), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath.data(), n);
-    bool ok = SavePngBgra(wpath.c_str(), w, h, (const unsigned char*)m.pData, m.RowPitch);
+    bool ok = SavePngBgra(wpath.c_str(), w, h, (const unsigned char*)m.pData, m.RowPitch, transparent);
     if (SUCCEEDED(init)) CoUninitialize();
     dc->Unmap(staging.Get(), 0);
     return ok;

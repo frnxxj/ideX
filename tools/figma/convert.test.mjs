@@ -208,3 +208,59 @@ test('exporter passes a single document and PNG to its UI, and rejects multiple 
     assert.equal(closed.length, 1);
     assert.equal(messages.length, 2);
 });
+
+const navigation = () => ({
+    frame: JSON.parse(read('./tests/navigation/frame.json')),
+    map: JSON.parse(read('./tests/navigation/map.json'))
+});
+
+test('MCP navigation keeps all layers, accessible native buttons and portable per-layer paint', () => {
+    const { frame, map } = navigation();
+    const { header, report } = convert(frame, map);
+    assert.deepEqual([report.source, report.retained, report.missing, report.issues], [8, 8, [], []]);
+    assert.deepEqual(report.compactRows, ['1:2']);
+    assert.equal(report.skins.length, 7);
+    assert.equal(header.match(/Add<CaptionButton>/g).length, 4);
+    assert.equal(header.match(/Add<Image>/g).length, 2);
+    assert.equal(header.match(/Op::ExpectClicks/g).length, 8);
+    assert.match(header, /transparent = true/);
+    assert.doesNotMatch(header, /reference\.png|Texture::FromFile/);
+    for (const layer of Object.values(map.skins)) {
+        const bytes = Buffer.from(layer.corners ?? layer, 'base64');
+        assert.ok(bytes.readUInt32BE(16) <= 83 && bytes.readUInt32BE(20) <= 60);
+    }
+});
+
+test('MCP and REST vector paths render the same SVG without the optional paint cache', () => {
+    const { frame } = navigation();
+    const vector = frame.document.children[0].children[1];
+    const plugin = convert(frame);
+    assert.match(plugin.header, /Add<SvgIcon>/);
+    assert.deepEqual(plugin.report.missing, []);
+    vector.fillGeometry = vector.fillGeometry.map(({ data, windingRule }) => ({ path: data, windingRule }));
+    assert.deepEqual(convert(frame), plugin);
+});
+
+test('reject stale skins, incompatible rows, wrong PNG bounds and a full frame used as corners', () => {
+    const { frame, map } = navigation();
+    const withSkins = skins => convert(frame, { ...map, skins: { ...map.skins, ...skins } });
+    assert.throws(() => withSkins({ '1:8': map.skins['1:9'] }), /83x24/);
+    assert.throws(() => withSkins({ '1:8': 'garbage' }), /PNG/);
+    assert.throws(() => withSkins({ gone: map.skins['1:9'] }), /Unused skin/);
+    const reference = readFileSync(new URL('./tests/navigation/reference.png', import.meta.url));
+    assert.throws(() => withSkins({ '1:2': { corners: reference.toString('base64') } }), /40x40/);
+    assert.throws(() => convert(frame, { ...map, compactRows: ['1:6'] }), /horizontal row/);
+    map.controls['1:6'].text = 'Renamed';
+    assert.throws(() => convert(frame, map), /caption differs/);
+});
+
+test('navigation and click assertions accept only button IDs and nonnegative integral counts', () => {
+    const { frame, map } = navigation();
+    const preview = options => convert(frame, { ...map, preview: options });
+    assert.throws(() => preview({ transparent: 1 }), /boolean/);
+    assert.throws(() => preview({ navigation: ['1:6', '1:6'] }), /distinct/);
+    assert.throws(() => preview({ navigation: ['1:4'] }), /button/);
+    for (const [id, value] of [['1:3', 1], ['1:6', -1], ['1:6', 0.1]]) {
+        assert.throws(() => preview({ actions: [{ op: 'expectClicks', id, value }] }), /click count/);
+    }
+});

@@ -1,0 +1,81 @@
+class FrameBox final : public ideX::ui::Widget {
+    ideX::TexturePtr paint;
+public:
+    bool compact = false;
+    explicit FrameBox(ideX::TexturePtr texture = {}) : paint(std::move(texture)) {}
+
+    // For narrow rows, spend the available space on content first. Preserve
+    // the padding-to-gap ratio and the original layout on subsequent resizes.
+    void OnArrange(const ideX::Rect& content) override {
+        if (!compact || layout.mode != ideX::ui::LayoutMode::Row) {
+            Widget::OnArrange(content);
+            return;
+        }
+        const float gap = layout.gap;
+        auto padding = layout.padding;
+        const float normal = Widget::OnMeasure({ideX::ui::kInfinity, content.h}).x;
+        if (normal <= content.w) {
+            Widget::OnArrange(content);
+            return;
+        }
+        layout.gap = 0;
+        const float items = Widget::OnMeasure({ideX::ui::kInfinity, content.h}).x;
+        const float space = normal - items + padding.HorizontalSum();
+        const float scale = space > 0 ? std::clamp((Bounds().w - items) / space, 0.0f, 1.0f) : 1;
+        padding.left *= scale;
+        padding.right *= scale;
+        layout.gap = gap * scale;
+        Widget::OnArrange(Bounds().Inset(padding));
+        layout.gap = gap;
+    }
+
+    void OnPaint(ideX::DrawList& dl) override {
+        const auto r = Bounds();
+        const float k = std::ceil(style.radius.Max() + style.strokeWidth);
+        if (!paint || k <= 0 || 2 * k >= r.w || 2 * k >= r.h ||
+            2 * k >= paint->Width() || 2 * k >= paint->Height()) {
+            Widget::OnPaint(dl);
+            return;
+        }
+        // Retain native fills and strokes. Reuse the exported corner coverage
+        // at its original scale, independent of padding and the width of the row.
+        auto band = [&](ideX::Rect clip) {
+            dl.PushClipRect(clip);
+            Widget::OnPaint(dl);
+            dl.PopClipRect();
+        };
+        band({r.x + k, r.y, r.w - 2 * k, r.h});
+        for (int x = 0; x < 2; ++x) {
+            const float left = r.x + x * (r.w - k);
+            band({left, r.y + k, k, r.h - 2 * k});
+            const float u = k / paint->Width(), v = k / paint->Height();
+            for (int y = 0; y < 2; ++y)
+                dl.Image(paint.get(), {left, r.y + y * (r.h - k), k, k},
+                         {x * (1 - u), y * (1 - v), u, v});
+        }
+    }
+};
+
+// The text remains the accessible name. Runtime edits use the native renderer.
+class CaptionButton final : public ideX::ui::Button {
+    std::string original;
+    ideX::TexturePtr caption;
+public:
+    CaptionButton(const char* label, ideX::TexturePtr paint)
+        : Button(label, ideX::ui::ButtonVariant::Ghost), original(label), caption(std::move(paint)) {
+        layout.padding = {};
+    }
+    ideX::Vec2 OnMeasure(ideX::Vec2 available) override {
+        if (caption && text == original && icon.empty())
+            return {float(caption->Width()), float(caption->Height())};
+        return Button::OnMeasure(available);
+    }
+    void OnPaint(ideX::DrawList& dl) override {
+        if (!caption || text != original || !icon.empty()) { Button::OnPaint(dl); return; }
+        const auto r = Bounds();
+        dl.Image(caption.get(), r, {0, 0, 1, 1}, ideX::Colors::White.WithAlpha(state_.Alpha()));
+        if (IsEnabled() && (IsHovered() || IsPressed()))
+            dl.FillRect({r.x, r.Bottom() - 2, r.w, 2}, GetTheme().accent);
+        if (IsFocusVisible()) dl.StrokeRect(r.Expanded(3), GetTheme().accent, 2, 4);
+    }
+};
